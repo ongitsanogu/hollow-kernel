@@ -1,0 +1,11 @@
+title = "Remove management cards and non-PC interconnects"
+purpose = "No BMC, IPMI, RapidIO, CompactPCI or IBM server hotplug slots exist on this mini PC. Keep standard PCIe hotplug, platform power management, WMI, HP BIOS information and thermal drivers."
+benefit = "Fewer server modules and a little built-in bus setup code."
+risk = "No BMC/IPMI monitoring or server hotplug support. Standard ACPI power management remains."
+disable = [
+  "IPMI_HANDLER",
+  "ACPI_IPMI",
+  "RAPIDIO",
+  "HOTPLUG_PCI_CPCI",
+  "HOTPLUG_PCI_ACPI_IBM",
+]
