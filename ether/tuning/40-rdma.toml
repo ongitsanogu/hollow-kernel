@@ -1,0 +1,8 @@
+title = "Exclude RDMA hardware families and transports"
+purpose = "The built-in Ethernet and USB Wi-Fi use standard IP sockets. Neither has RDMA hardware. The RDMA cgroup controller and all normal network protocols stay configured."
+benefit = "Mostly fewer high-speed interconnect and RDMA module files."
+risk = "No InfiniBand, RoCE or RDMA transport. Verify normal NFS, SMB, Intel Ethernet and Realtek Wi-Fi remain."
+disable = [
+  "INFINIBAND",
+  "BLK_DEV_RNBD",
+]
