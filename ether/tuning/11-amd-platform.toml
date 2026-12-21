@@ -1,0 +1,23 @@
+title = "Remove AMD-only platform drivers from this Intel build"
+purpose = "The system has an Intel Skylake CPU, Intel Q170 chipset, Intel VT-d and Intel power controls. Remove AMD platform, AMD IOMMU, AMD-only frequency, KVM SVM and performance counter paths. Keep CPU vendor recognition and every mitigation selector. SCHED_MC_PRIO selects X86_AMD_PSTATE with ACPI and AMD vendor recognition, so keep that driver and only remove its self-test."
+benefit = "Less resident platform code for built-in drivers. Loadable drivers only save disk if absent."
+risk = "Incompatible with an AMD host or AMD-specific platform devices. Keep Intel IOMMU, KVM Intel, Intel P-state, all microcode support and generic ACPI fallback."
+disable = [
+  "X86_AMD_PLATFORM_DEVICE",
+  "X86_AMD_PSTATE_UT",
+  "X86_POWERNOW_K8",
+  "X86_AMD_FREQ_SENSITIVITY",
+  "PERF_EVENTS_AMD_POWER",
+  "PERF_EVENTS_AMD_UNCORE",
+  "PERF_EVENTS_AMD_BRS",
+  "AMD_IOMMU",
+  "GART_IOMMU",
+  "KVM_AMD",
+  "AMD_PMF",
+  "AMD_PMC",
+  "AMD_SFH_HID",
+  "AMD_PTDMA",
+  "AMDTEE",
+  "PINCTRL_AMD",
+  "I2C_DESIGNWARE_AMDPSP",
+]
