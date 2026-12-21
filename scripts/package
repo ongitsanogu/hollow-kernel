@@ -1,0 +1,65 @@
+#!/bin/bash
+# Only run on an already successful build. No system installation or hooks.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 && $PWD == "$HOME/Projects/hollow-kernel" && $(xbps-uhelper arch) == x86_64-musl ]]
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C TZ=UTC TMPDIR="$PWD/work/tmp"
+unset KBUILD_OUTPUT KBUILD_EXTMOD KCONFIG_CONFIG ARCH CROSS_COMPILE MAKEFLAGS LOCALVERSION MODLIB INSTALL_MOD_PATH
+exec 8>work/build.lock
+flock -n 8 || { echo 'Build lock busy'; exit 1; }
+v=6.18.69-hollow
+out="$PWD/work/build"
+src="$PWD/work/linux-6.18.69"
+scripts/check-config "$out/.config"
+[[ $(cat "$out/include/config/kernel.release") == "$v" && -s $out/arch/x86/boot/bzImage && -s $out/modules.order && -s $out/System.map ]]
+[[ ! -e /usr/lib/modules/$v && ! -L /usr/lib/modules/$v && ! -e /boot/hollow/$v && ! -L /boot/hollow/$v ]]
+grep -Fxq "#define UTS_RELEASE \"$v\"" "$out/include/generated/utsrelease.h"
+file "$out/arch/x86/boot/bzImage" | grep -F "$v "
+scripts/embedded-config "$out/arch/x86/boot/bzImage" | cmp - "$out/.config"
+# Fresh private destination for Kbuild. It never shares a path with the running kernel.
+stage=$(mktemp -d "$PWD/work/stage.XXXXXXXX")
+echo "Fresh package stage $stage"
+boot="$stage/boot/hollow/$v"
+mods="$stage/usr/lib/modules/$v"
+mkdir -p "$boot" "$mods"
+install -m644 "$out/arch/x86/boot/bzImage" "$boot/vmlinuz-$v"
+install -m644 "$out/.config" "$boot/config-$v"
+install -m600 "$out/System.map" "$boot/System.map-$v"
+scripts/guard make -s -C "$src" O="$out" -j3 INSTALL_MOD_PATH="$stage/usr" \
+    MODLIB="$mods" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
+[[ -L $mods/build && $(readlink -f "$mods/build") == "$out" ]]
+mv -n "$mods/build" "$stage.build-link"
+[[ ! -e $mods/build && ! -L $mods/build ]]
+nice -n 15 ionice -c3 depmod -a -e -F "$out/System.map" -b "$stage/usr" "$v" 2>"$stage.depmod"
+if [[ -s $stage.depmod ]]; then echo "Review depmod diagnostics in $stage.depmod"; exit 1; fi
+find "$stage/usr" "$stage/boot" -type d -exec chmod 755 {} +
+find "$mods" -type f -exec chmod 644 {} +
+[[ $(wc -l < "$mods/modules.order") -eq $(find "$mods/kernel" -type f -name '*.ko' | wc -l) ]]
+grep -q '/e1000e/e1000e.ko$' "$mods/modules.builtin"
+for name in i915 ahci sd_mod ext4 rtl8xxxu wireguard ip_tables ip6_tables nf_tables nf_conntrack \
+    snd_usb_audio snd_hda_intel snd_hda_codec_alc269 hid_playstation usbhid hid_generic \
+    xhci_pci xhci_hcd usb_storage btusb bluetooth; do
+    magic=$(modinfo -b "$stage/usr" -k "$v" -F vermagic "$name")
+    [[ $magic == "$v "* ]] || { echo "Bad vermagic for $name"; exit 1; }
+done
+modinfo -b "$stage/usr" -k "$v" -F alias rtl8xxxu | grep -i 'v2357p0109'
+modinfo -b "$stage/usr" -k "$v" -F firmware rtl8xxxu | grep -Fx rtlwifi/rtl8192eu_nic.bin
+[[ -r /usr/lib/firmware/rtlwifi/rtl8192eu_nic.bin.zst ]]
+scripts/guard scripts/initramfs-test "$mods"
+mkdir -p dist
+dest=$(mktemp -d "$PWD/dist/genesis.XXXXXXXX")
+pkg=hollow-kernel-6.18.69_1
+archive=$pkg.x86_64-musl.xbps
+echo "Local repository $dest"
+(
+    cd "$dest"
+    nice -n 15 ionice -c3 xbps-create -q -A x86_64-musl -n "$pkg" -l GPL-2.0-only \
+      -s 'hollow v0.1-genesis for Void Linux, manual boot entry only' "$stage"
+    xbps-rindex -a "$archive"
+    xbps-query -i --repository="$dest" -Rf hollow-kernel >files.txt
+    "$OLDPWD/scripts/check-package" "$archive" "$stage" files.txt
+    sha256sum "$archive" x86_64-musl-repodata files.txt >SHA256SUMS
+    sha256sum -c SHA256SUMS
+)
+echo 'Package verified locally. No system install, boot change or reboot.'

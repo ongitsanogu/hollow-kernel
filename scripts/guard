@@ -1,0 +1,32 @@
+#!/usr/bin/python3
+"""Limit only this build. Interrupt our own process group if system headroom disappears."""
+import os, signal, subprocess, sys, time, shutil
+from pathlib import Path
+if os.geteuid()==0: sys.exit('Run as a normal user')
+def readings():
+    mem=int(next(x for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')).split()[1])//1024
+    temp=max([0]+[int((t/'temp').read_text())//1000 for t in Path('/sys/class/thermal').glob('thermal_zone*') if (t/'type').read_text().strip()=='x86_pkg_temp'])
+    return mem, temp, shutil.disk_usage('.').free//2**30
+def stop(signum, frame):
+    raise KeyboardInterrupt
+for sig in (signal.SIGTERM,signal.SIGHUP): signal.signal(sig,stop)
+mem,temp,disk=readings()
+if mem<2500 or disk<60 or temp>=85: sys.exit(f'Delay build. Available {mem} MiB, {disk} GiB disk, CPU {temp} C')
+fast=os.getenv('HOLLOW_PROFILE')=='throughput'
+policy=['ionice','-c','2','-n','0'] if fast else ['nice','-n','15','ionice','-c','3']
+p=subprocess.Popen([*policy,*sys.argv[1:]],start_new_session=True)
+print('Guard started', 'throughput' if fast else 'desktop', 'nice',os.getpriority(os.PRIO_PROCESS,p.pid) if fast else '15',flush=True)
+try:
+    while p.poll() is None:
+        mem,temp,disk=readings()
+        if mem<1152 or temp>=88 or disk<30:
+            print(f'Build guard triggered. {mem} MiB available, {disk} GiB disk, CPU {temp} C',flush=True)
+            raise KeyboardInterrupt
+        try: p.wait(timeout=2)
+        except subprocess.TimeoutExpired: pass
+except BaseException:
+    if p.poll() is None:
+        os.killpg(p.pid,signal.SIGINT)
+        p.wait()
+    raise
+sys.exit(p.returncode)

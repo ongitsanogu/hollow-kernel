@@ -1,0 +1,9 @@
+CONFIG_LOCALVERSION "_1" -> "-hollow"
+CONFIG_PREEMPT n -> y
+CONFIG_PREEMPT_VOLUNTARY y -> n
+Validated 10060 symbols and 88 required features
+Unexpected mitigation change correctly rejected in a test file
+index: added `hollow-format-check-0.1_1' (x86_64-musl).
+index: 1 packages registered.
+Verified 4 payload files with no lifecycle scripts
+Out-of-scope payload correctly rejected

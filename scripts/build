@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 && $(xbps-uhelper arch) == x86_64-musl && "$PWD" == "$HOME/Projects/hollow-kernel" ]]
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C TZ=UTC
+unset KBUILD_OUTPUT KBUILD_SRC KBUILD_EXTMOD KCONFIG_CONFIG KCONFIG_ALLCONFIG KBUILD_EXTRA_SYMBOLS KBUILD_CFLAGS KCFLAGS KCPPFLAGS KAFLAGS CFLAGS CXXFLAGS LDFLAGS ARCH CROSS_COMPILE MAKEFLAGS LOCALVERSION LLVM GCC_COLORS
+export KBUILD_BUILD_USER=hollow KBUILD_BUILD_HOST=genesis KBUILD_BUILD_VERSION=1
+export SOURCE_DATE_EPOCH=1797684570
+export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T UTC %Y')"
+export TMPDIR="$PWD/work/tmp"
+mkdir -p work/{build,tmp}
+exec 8>work/build.lock
+flock -n 8 || { echo 'Another hollow build holds the lock.'; exit 1; }
+v=6.18.69-hollow
+src="$PWD/work/linux-6.18.69"
+out="$PWD/work/build"
+for path in "/boot/hollow/$v" "/boot/vmlinuz-$v" "/boot/initramfs-$v.img" "/boot/config-$v" "/boot/System.map-$v" "/usr/lib/modules/$v"; do
+    [[ ! -e $path && ! -L $path ]] || { echo "Collision $path"; exit 1; }
+done
+for cmd in gcc ld as make flex bison openssl pkg-config bc perl python3 pahole rsync xz zstd gpgv depmod; do
+    command -v "$cmd" >/dev/null || { echo "Missing $cmd"; exit 1; }
+done
+pkg-config --exists libelf openssl
+nice -n 15 ionice -c 3 scripts/source
+if [[ ! -f work/verified-extraction ]]; then
+    [[ ! -e "$src" ]] || { echo "Unconfirmed source directory. Inspect before retrying."; exit 1; }
+    nice -n 15 ionice -c 3 tar -C work -xJf work/linux-6.18.69.tar.xz
+    touch work/verified-extraction
+fi
+scripts/check-config configs/hollow.config
+if [[ ! -f "$out/.config" ]]; then cp configs/hollow.config "$out/.config"; fi
+scripts/check-config "$out/.config"
+jobs=3
+if [[ ${HOLLOW_PROFILE:-} == throughput ]]; then jobs=4; fi
+mk=(make -C "$src" O="$out" -j"$jobs")
+nice -n 15 ionice -c 3 "${mk[@]}" -s olddefconfig
+scripts/check-config "$out/.config"
+[[ $(nice -n 15 ionice -c 3 "${mk[@]}" -s kernelrelease) == "$v" ]] || { echo 'Wrong UTS release'; exit 1; }
+if [[ ${1:-} == --config-only ]]; then echo "$v"; exit 0; fi
+[[ $# == 0 ]]
+echo "Building $v with up to $jobs jobs at $(date -u)"
+scripts/guard "${mk[@]}" bzImage modules
+scripts/check-config "$out/.config"
+test -s "$out/arch/x86/boot/bzImage"
+test -s "$out/modules.order"
+[[ $(cat "$out/include/config/kernel.release") == "$v" ]]
+echo "Build passed at $(date -u)"

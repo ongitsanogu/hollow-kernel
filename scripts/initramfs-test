@@ -1,0 +1,37 @@
+#!/bin/bash
+# Non-installable dracut rehearsal with staged drivers only.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 && "$PWD" == "$HOME/Projects/hollow-kernel" ]]
+v=6.18.69-hollow
+case ${1:-} in
+    --stock-rehearsal) v=6.18.69_1; drivers="/usr/lib/modules/$v" ;;
+    "$PWD"/work/stage.*/usr/lib/modules/6.18.69-hollow) drivers=$1 ;;
+    *) exit 2 ;;
+esac
+[[ -s $drivers/modules.dep ]]
+dest=$(mktemp -d "$PWD/work/dracut.XXXXXXXX")
+mkdir -p "$dest"/{tmp,conf.d}
+export TMPDIR="$dest/tmp" LC_ALL=C
+: > "$dest/dracut.conf"
+image=$dest/initramfs-$v.img
+echo "Testing dracut in $dest"
+dracut --no-hostonly --no-hostonly-cmdline --no-uefi --no-early-microcode \
+    --conf "$dest/dracut.conf" --confdir "$dest/conf.d" --tmpdir "$TMPDIR" \
+    --logfile "$dest/dracut.log" --kmoddir "$drivers" --gzip \
+    --modules 'bash base fs-lib rootfs-block kernel-modules udev-rules shutdown' \
+    --drivers 'ahci sd_mod ext4 xhci-pci xhci-hcd ehci-pci usb-storage usbhid hid-generic' \
+    "$image" "$v" >"$dest/dracut-output.log" 2>&1
+lsinitrd "$image" >"$dest/contents"
+python3 - "$dest/contents" "$v" <<'PY'
+import re,sys
+s=open(sys.argv[1]).read()
+versions=set(re.findall(r'lib/modules/([^/\s]+)/',s))
+if versions!={sys.argv[2]}: sys.exit('Wrong module tree in rehearsal')
+for mod in 'ahci libahci libata scsi_mod sd_mod ext4 jbd2 xhci-pci xhci-hcd usbhid hid-generic usb-storage'.split():
+    if not re.search('/'+mod+r'\.ko(?:\.(?:xz|gz|zst))?\s*$',s,re.M): sys.exit('Missing '+mod)
+if not re.search(r'\s(?:\./)?init(?: -> .*)?$',s,re.M): sys.exit('Missing init')
+if re.search(r'(etc/shadow|NetworkManager/system-connections/|etc/wireguard/|\.pem$|\.key$)',s,re.M): sys.exit('Unexpected sensitive path')
+print('Rehearsal has the expected kernel tree, storage drivers, USB HID and init')
+PY

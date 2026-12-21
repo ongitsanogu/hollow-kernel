@@ -1,0 +1,4 @@
+CONFIG_LOCALVERSION "_1" -> "-hollow"
+CONFIG_PREEMPT n -> y
+CONFIG_PREEMPT_VOLUNTARY y -> n
+Validated 10060 symbols and 88 required features

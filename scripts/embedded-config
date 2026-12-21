@@ -1,0 +1,9 @@
+#!/bin/bash
+# Redirect the upstream helper's two hardcoded scratch names to a fresh workspace.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 ]]
+export TMPDIR
+TMPDIR=$(mktemp -d "$PWD/work/tmp/ikconfig.XXXXXXXX")
+sed 's|^tmp\([12]\)=/tmp/|tmp\1=$TMPDIR/|' work/linux-6.18.69/scripts/extract-ikconfig | sh -s -- "$1"

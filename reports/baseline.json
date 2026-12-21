@@ -1,0 +1,35 @@
+{
+  "kernel": "6.18.69_1",
+  "utc": "2026-12-20T16:17:39.959579+00:00",
+  "memory_KiB": {
+    "MemTotal": 8012844,
+    "MemAvailable": 5411952,
+    "SwapTotal": 0,
+    "SwapFree": 0,
+    "Dirty": 381588
+  },
+  "uptime_s": 6833.01,
+  "load_1_5_15": [
+    2.53369140625,
+    2.64599609375,
+    2.78759765625
+  ],
+  "cpu_busy_pct": 35.8,
+  "iowait_pct": 3.93,
+  "project_free_GiB": 209.7,
+  "temperature_C": {
+    "pch_skylake": 43.0,
+    "x86_pkg_temp": 44.0
+  },
+  "sleep_5ms_overshoot_us": {
+    "50": 71.9,
+    "95": 168.1,
+    "99": 437.4,
+    "100": 3158.0
+  },
+  "pressure_avg10_some": {
+    "cpu": 13.46,
+    "memory": 0.0,
+    "io": 7.09
+  }
+}

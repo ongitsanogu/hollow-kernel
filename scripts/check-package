@@ -1,0 +1,34 @@
+#!/usr/bin/python3
+"""Compare every uncompressed package file with the private stage and limit destinations."""
+from pathlib import Path
+import sys, tarfile, hashlib, os
+def check(ok,message):
+    if not ok: sys.exit(message)
+archive,stage,manifest=map(Path,sys.argv[1:])
+v='6.18.69-hollow'
+boot=f'boot/hollow/{v}/'
+mods=f'usr/lib/modules/{v}/'
+images={boot+f'{p}-{v}' for p in ['vmlinuz','config','System.map']}
+paths=set()
+for p in stage.rglob('*'):
+    check(not p.is_symlink(),'Symlink in staging')
+    if p.is_dir(): continue
+    f=p.relative_to(stage).as_posix()
+    check(p.is_file() and (f in images or f.startswith(mods)), 'Out-of-scope staged file '+f)
+    check(not f.endswith(('.key','.pem','.p12')), 'Unexpected key file')
+    check(not os.path.lexists('/'+f),'Host collision '+f)
+    paths.add(f)
+check(images<=paths and mods+'modules.dep' in paths,'Incomplete tree')
+check({x.removeprefix('/') for x in manifest.read_text().splitlines()}==paths,'XBPS index mismatch')
+seen=set()
+with tarfile.open(archive,'r|*') as tar:
+    for entry in tar:
+        name=entry.name.removeprefix('./')
+        check(entry.isfile() and entry.uid==entry.gid==0 and name not in seen,'Invalid ownership, type or duplicate')
+        seen.add(name)
+        if name in ['props.plist','files.plist']: continue
+        check(name in paths and entry.mode in (0o644,0o600),'Unsafe archive member '+name)
+        with (stage/name).open('rb') as f, tar.extractfile(entry) as t:
+            check(hashlib.file_digest(t,'sha256').digest()==hashlib.file_digest(f,'sha256').digest(),'Archive mismatch '+name)
+check(seen==paths|{'props.plist','files.plist'},'Incomplete XBPS payload')
+print('Verified',len(paths),'payload files with no lifecycle scripts')

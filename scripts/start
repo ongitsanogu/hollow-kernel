@@ -1,0 +1,26 @@
+#!/bin/bash
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 && $PWD == "$HOME/Projects/hollow-kernel" ]]
+mkdir -p work
+socket="$PWD/work/hollow.tmux"
+if [[ ${1:-} == --worker ]]; then
+    exec 7>work/pipeline.lock
+    flock -n 7 || exit 1
+    log=$(mktemp "$PWD/work/run-XXXXXXXX")
+    printf '%s\n' "${log##*/}" >work/current
+    exec >>"$log" 2>&1
+    trap 'ret=$?; echo "Pipeline exit $ret" >"$log.status"; if command -v notify-send >/dev/null; then notify-send hollow "Build pipeline exited with status $ret. Check scripts/status." || true; fi' EXIT
+    scripts/build
+    scripts/package
+    exit 0
+fi
+if [[ -n ${TMUX:-} ]]; then unset TMUX; fi
+if ! flock -n work/build.lock true || ! flock -n work/pipeline.lock true; then
+    echo 'An existing hollow build is active.'
+    exit 1
+fi
+tmux -f /dev/null -S "$socket" new-session -d -s hollow -c "$PWD" "$PWD/scripts/start --worker"
+echo 'Started in a dedicated tmux session. You can close Kitty. Stay logged in.'
+echo 'Check progress with ~/Projects/hollow-kernel/scripts/status'

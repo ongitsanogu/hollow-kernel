@@ -1,0 +1,38 @@
+#!/bin/bash
+# Switch only this project's guarded compile to four jobs at normal CPU priority.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 && "$PWD" == "$HOME/Projects/hollow-kernel" ]]
+unset TMUX
+socket="$PWD/work/hollow.tmux"
+if [[ ${1:-} == --worker ]]; then
+    export HOLLOW_PROFILE=throughput
+    exec scripts/start --worker
+fi
+[[ $(nproc) -ge 4 && $(nice) == 0 ]]
+awk '/MemAvailable:/{exit ($2<3500000)}' /proc/meminfo || { echo 'Insufficient memory for four jobs'; exit 1; }
+if ! flock -n work/pipeline.lock true; then
+    read -r run <work/current
+    [[ $run =~ ^run-[a-zA-Z0-9]+$ ]]
+    if grep -q 'with up to 4 jobs' "work/$run"; then echo 'Four jobs already active.'; exit 0; fi
+    grep -q 'with up to 3 jobs' "work/$run"
+    if grep -qE 'Build passed|MODPOST |LD[[:space:]]+vmlinux' "work/$run"; then
+        echo 'Linking or staging already started. Keeping the active job.'; exit 0
+    fi
+    pane=$(tmux -S "$socket" list-panes -s -t hollow -F '#{pane_id}')
+    [[ $pane =~ ^%[0-9]+$ ]]
+    pid=$(tmux -S "$socket" display-message -p -t "$pane" '#{pane_pid}')
+    [[ $(readlink -f "/proc/$pid/cwd") == "$PWD" ]]
+    tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q 'scripts/start --worker'
+    echo 'Interrupting only the dedicated hollow build. Completed objects stay in place.'
+    tmux -S "$socket" send-keys -t "$pane" C-c
+    for i in {1..60}; do
+        if flock -n work/pipeline.lock true && flock -n work/build.lock true; then break; fi
+        sleep 1
+    done
+fi
+flock -n work/pipeline.lock true && flock -n work/build.lock true || { echo 'Previous build still active. No second job started.'; exit 1; }
+sleep 2
+tmux -f /dev/null -S "$socket" new-session -d -s hollow -c "$PWD" "$PWD/scripts/throughput --worker"
+echo 'Resuming with four jobs, nice 0, best-effort I/O level 0 and the safety guard.'

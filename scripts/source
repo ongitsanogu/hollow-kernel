@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 ]] || exit 1
+mkdir -p work
+exec 9>work/source.lock
+flock -n 9 || exit 1
+cd work
+base=https://cdn.kernel.org/pub/linux/kernel/v6.x
+tarball=linux-6.18.69.tar
+sha=c69bc4aeda5eb41d8b150b2a019b9fdddffb6286c772ff6631a88c1f42c93a04
+signer=647F28654894E3BD457199BE38DBBDC86092693E
+fetch() {
+    if [[ ! -s $2 ]]; then
+        curl -q --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1200 --retry 2 --output "$2.part" "$1"
+        mv -n -- "$2.part" "$2"
+    fi
+}
+fetch "$base/$tarball.xz" "$tarball.xz"
+echo "$sha  $tarball.xz" | sha256sum -c -
+fetch "$base/$tarball.sign" "$tarball.sign"
+export GNUPGHOME="$PWD/gnupg"
+mkdir -p -m 700 "$GNUPGHOME"
+# Import only into this project's empty, private verification keyring.
+if ! gpg --no-options --batch --list-keys "$signer" >/dev/null 2>&1; then
+    for url in \
+        'https://kernel.org/.well-known/openpgpkey/hu/e3n9xnm94c5apezqnj1pmrfuaoyfm8cf?l=gregkh' \
+        'https://openpgpkey.kernel.org/.well-known/openpgpkey/kernel.org/hu/e3n9xnm94c5apezqnj1pmrfuaoyfm8cf?l=gregkh' \
+        "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$signer"; do
+        if curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 30 "$url" |
+            gpg --no-options --batch --import-options import-minimal --import &&
+            gpg --no-options --batch --list-keys "$signer" >/dev/null 2>&1; then break; fi
+    done
+fi
+gpg --no-options --batch --export "$signer" >stable.gpg
+test -s stable.gpg
+xz -dc "$tarball.xz" | gpgv --keyring "$PWD/stable.gpg" --status-fd 3 "$tarball.sign" - 3>signature.status
+awk -v key="$signer" '$2=="VALIDSIG" && ($NF==key || $3==key) {valid=1} END{exit !valid}' signature.status
+printf '%s\n' 'Source checksum and stable signature verified'

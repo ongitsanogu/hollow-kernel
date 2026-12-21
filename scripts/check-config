@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+"""Reject accidental Kconfig drift and report each change, including hidden symbols."""
+from pathlib import Path
+import hashlib, re, sys
+root=Path(__file__).resolve().parents[1]
+stock=root/'configs/void-6.18.69_1.config'
+if hashlib.sha256(stock.read_bytes()).hexdigest() != '9de544e625949ff46cf96153fedfdab30f366da5955ff27baaccf9fe189f5168':
+    sys.exit('Wrong stock configuration')
+def parse(p):
+    out={}
+    for line in p.read_text().splitlines():
+        match=re.fullmatch(r'(?:# )?CONFIG_(\w+)(?:=(.*)| is not set)',line)
+        if match:
+            k,v=match.groups()
+            if k in out: sys.exit('Duplicate setting '+k)
+            out[k]=v if v is not None else 'n'
+    return out
+before=parse(stock)
+after=parse(Path(sys.argv[1]) if len(sys.argv)>1 else root/'configs/hollow.config')
+delta={k:(before.get(k),after.get(k)) for k in set(before)|set(after) if before.get(k)!=after.get(k)}
+allowed={'LOCALVERSION':('"_1"','"-hollow"'), 'PREEMPT_VOLUNTARY':('y','n'), 'PREEMPT':('n','y')}
+for k,(a,b) in sorted(delta.items()):
+    print(f'CONFIG_{k} {a} -> {b}')
+if delta!=allowed:
+    sys.exit('STOP. Unexpected configuration differences. Review all changes.')
+required="""X86_64 PREEMPT_DYNAMIC PREEMPT HZ_1000 NO_HZ_FULL X86_INTEL_PSTATE INTEL_IDLE
+SMP CPU_FREQ ACPI ACPI_THERMAL THERMAL SENSORS_CORETEMP PM_SLEEP SUSPEND
+EFI EFI_STUB EFI_PARTITION VFAT_FS ATA SATA_AHCI SCSI BLK_DEV_SD EXT4_FS
+BLK_DEV_INITRD RD_GZIP RD_ZSTD MODULES MODULE_SIG FW_LOADER FW_LOADER_COMPRESS_ZSTD
+DRM_I915 USB_XHCI_HCD USB_XHCI_PCI USB_EHCI_HCD USB_STORAGE USB_UAS USB_HID HID_GENERIC
+HID_PLAYSTATION SND_USB_AUDIO SND_HDA_INTEL SND_HDA_CODEC_REALTEK BT BT_HCIBTUSB
+E1000E CFG80211 MAC80211 RTL8XXXU WIREGUARD NET_NS INET IPV6 IP_MULTIPLE_TABLES
+IPV6_MULTIPLE_TABLES TUN NETFILTER NF_TABLES NF_TABLES_INET NFT_CT NF_CONNTRACK
+NF_NAT IP_NF_IPTABLES IP6_NF_IPTABLES IP_NF_FILTER IP6_NF_FILTER NETFILTER_XTABLES
+NAMESPACES USER_NS PID_NS IPC_NS CGROUPS SECCOMP SECCOMP_FILTER FUSE_FS
+CPU_MITIGATIONS MITIGATION_GDS MICROCODE RANDOMIZE_BASE STACKPROTECTOR_STRONG
+STRICT_KERNEL_RWX STRICT_MODULE_RWX FORTIFY_SOURCE HARDENED_USERCOPY INIT_STACK_ALL_ZERO
+ZRAM ZRAM_BACKEND_LZ4 DEBUG_INFO_BTF""".split()
+missing=[k for k in required if after.get(k) not in ('y','m')]
+if missing: sys.exit('Missing capabilities '+', '.join(missing))
+if after.get('LOCALVERSION_AUTO')!='n': sys.exit('Automatic suffix detected')
+print(f'Validated {len(after)} symbols and {len(required)} required features')

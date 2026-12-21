@@ -1,0 +1,39 @@
+#!/bin/bash
+# Offline checks with disposable data. Never requires sudo or boots an image.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $EUID != 0 ]]
+for f in scripts/*; do
+    if [[ $(head -1 "$f") == '#!/bin/bash' ]]; then bash -n "$f"
+    else python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f"; fi
+done
+scripts/check-config
+mkdir -p work
+testdir=$(mktemp -d "$PWD/work/verify.XXXXXXXX")
+sed 's/^CONFIG_MITIGATION_GDS=y$/# CONFIG_MITIGATION_GDS is not set/' configs/hollow.config >"$testdir/negative"
+if scripts/check-config "$testdir/negative" >"$testdir/negative.log" 2>&1; then exit 1; fi
+grep -q 'Unexpected configuration' "$testdir/negative.log"
+echo 'Unexpected mitigation change correctly rejected in a test file'
+# Reserve a unique synthetic release so tests can run after installing Genesis.
+# The real verifier must still reject the installed release on a second install.
+v="6.18.69-hollow-fixture-${testdir##*.}"
+sed "s/^v='6.18.69-hollow'$/v='$v'/" scripts/check-package >"$testdir/fixture-check"
+grep -Fxq "v='$v'" "$testdir/fixture-check"
+dest="$testdir/root"
+mkdir -p "$dest/boot/hollow/$v" "$dest/usr/lib/modules/$v"
+for f in System.map vmlinuz config; do printf 'synthetic packaging test\n' >"$dest/boot/hollow/$v/$f-$v"; done
+echo test >"$dest/usr/lib/modules/$v/modules.dep"
+chmod 644 "$dest/boot/hollow/$v/"* "$dest/usr/lib/modules/$v/modules.dep"
+chmod 600 "$dest/boot/hollow/$v/System.map-$v"
+(
+    cd "$testdir"
+    xbps-create -q -A x86_64-musl -n hollow-format-check-0.1_1 -s 'Packaging test fixture only' -l GPL-2.0-only root
+    xbps-rindex -a *.xbps
+    xbps-query -i --repository="$PWD" -Rf hollow-format-check >files.txt
+    python3 fixture-check *.xbps root files.txt
+    echo 'test' >root/boot/forbidden
+    if python3 fixture-check *.xbps root files.txt >rejected.log 2>&1; then exit 1; fi
+    grep -q 'Out-of-scope' rejected.log
+)
+echo 'Out-of-scope payload correctly rejected'

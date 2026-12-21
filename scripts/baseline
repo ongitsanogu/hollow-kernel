@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""Small, read-only snapshot. Run on each boot under comparable conditions."""
+from pathlib import Path
+from time import monotonic_ns, sleep
+from datetime import datetime, timezone
+import json, os, shutil
+def read(name):
+    return Path(name).read_text().strip()
+def cpu():
+    return list(map(int,read('/proc/stat').splitlines()[0].split()[1:9]))
+def sample():
+    a=cpu()
+    lateness=[]
+    for _ in range(1000):
+        begin=monotonic_ns()
+        sleep(.005)
+        lateness.append(round((monotonic_ns()-begin-5000000)/1000,1))
+    lateness.sort()
+    delta=[x-y for x,y in zip(cpu(),a)]
+    mem={s.split(':')[0]:int(s.split()[1]) for s in read('/proc/meminfo').splitlines()
+         if s.split(':')[0] in ['MemTotal','MemAvailable','SwapTotal','SwapFree','Dirty']}
+    zones={read(p/'type'):int(read(p/'temp'))/1000 for p in Path('/sys/class/thermal').glob('thermal_zone*')}
+    return dict(kernel=os.uname().release,utc=datetime.now(timezone.utc).isoformat(),
+         memory_KiB=mem,uptime_s=float(read('/proc/uptime').split()[0]),
+         load_1_5_15=os.getloadavg(), cpu_busy_pct=round(100*(sum(delta)-sum(delta[3:5]))/sum(delta),2),
+         iowait_pct=round(100*delta[4]/sum(delta),2),project_free_GiB=round(shutil.disk_usage(Path(__file__).parent).free/2**30,1),
+         temperature_C=zones, sleep_5ms_overshoot_us={str(p):lateness[i] for p,i in [(50,499),(95,949),(99,989),(100,999)]},
+         pressure_avg10_some={k:float(read('/proc/pressure/'+k).split()[1].split('=')[1]) for k in ('cpu','memory','io')})
+print(json.dumps(sample(),indent=2))

@@ -1,0 +1,22 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+if [[ -s work/current ]]; then
+    read -r run <work/current
+    [[ $run =~ ^run-[a-zA-Z0-9]+$ ]]
+    log="work/$run"
+    if [[ -s $log.status ]]; then cat "$log.status"
+    elif flock -n work/pipeline.lock true; then echo 'Interrupted. Inspect log before restarting.'
+    else echo 'Pipeline running'; fi
+    echo "$log"
+    tail -6 "$log" | cut -c1-160
+    grep -iE 'fatal error:|: error:|guard triggered|\*\*\* ' "$log" | tail -5 | cut -c1-160 || true
+else
+    echo 'No managed pipeline yet'
+fi
+echo "Objects present $(find work/build -name '*.o' | wc -l)"
+awk '/MemAvailable:/{print "Memory available",int($2/1024),"MiB"}' /proc/meminfo
+df -h . | tail -1
+for t in /sys/class/thermal/thermal_zone*; do
+    if [[ $(cat "$t/type") == x86_pkg_temp ]]; then echo "CPU $(( $(cat "$t/temp") / 1000 )) C"; fi
+done
