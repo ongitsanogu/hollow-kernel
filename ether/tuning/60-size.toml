@@ -1,0 +1,10 @@
+title = "Use the upstream compiler size profile"
+purpose = "The controlled GCC 14 comparison across eight objects favored -Os for linked-section inputs. Retain the generic x86-64 instruction baseline and kernel-managed SIMD restrictions."
+benefit = "Potentially smaller resident text, smaller module binaries and lower instruction-cache demand. Measure the full build separately."
+risk = "Inlining, stack use and throughput can change. Check compiler warnings, hardening selectors, hot-path latency and recording stability separately."
+disable = [
+  "CC_OPTIMIZE_FOR_PERFORMANCE",
+]
+enable = [
+  "CC_OPTIMIZE_FOR_SIZE",
+]
