@@ -1,0 +1,18 @@
+title = "Leave cluster and obsolete volume formats out of this desktop"
+purpose = "Keep ext2/3 through ext4, Btrfs, XFS, JFS, F2FS, FAT, exFAT, NTFS, HFS+, EROFS, ISO, UDF, squashfs, FUSE, overlayfs, NFS, CIFS, tmpfs and the recovery paths. No distributed volume or cluster manager was detected."
+benefit = "Unloaded filesystem modules and their private dependencies consume disk only. Shared filesystem helpers stay if selected."
+risk = "Access to the omitted cluster, Ceph and legacy formats requires the fallback kernel. No change to the active filesystem or its mount options."
+disable = [
+  "GFS2_FS",
+  "OCFS2_FS",
+  "ORANGEFS_FS",
+  "CEPH_FS",
+  "BLK_DEV_RBD",
+  "CODA_FS",
+  "AFS_FS",
+  "ADFS_FS",
+  "BEFS_FS",
+  "HPFS_FS",
+  "QNX6FS_FS",
+  "ZONEFS_FS",
+]
