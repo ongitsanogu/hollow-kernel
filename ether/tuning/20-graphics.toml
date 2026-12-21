@@ -1,0 +1,13 @@
+title = "Limit GPU drivers to the reference display stack and recovery paths"
+purpose = "Keep i915, its media, HDMI, display and memory helpers, simpledrm, EFI framebuffers, virtual GPU support and USB displays. Omit discrete AMD, NVIDIA, newer Intel Xe and old server display controllers."
+benefit = "Mainly module and firmware-selection savings. Omission of an unloaded GPU driver cannot free its nominal size from idle RAM."
+risk = "No acceleration on the removed GPUs, including after a hardware transplant. Preserve every i915 selector, DRM render support and the fallback console."
+disable = [
+  "DRM_RADEON",
+  "DRM_AMDGPU",
+  "DRM_NOUVEAU",
+  "DRM_XE",
+  "DRM_GMA500",
+  "DRM_AST",
+  "DRM_MGAG200",
+]
