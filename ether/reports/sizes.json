@@ -1,0 +1,101 @@
+{
+  "stock": {
+    "release": "6.18.69_1",
+    "kernel_bytes": 14877184,
+    "image_sha": "18837d68fea5b6b7ede0d0228e0dce6811fea17870f23d5c632fe4c2ce7a4efd",
+    "compression": "gzip",
+    "sections": {
+      ".text": 16617776,
+      ".rodata": 7201254,
+      ".data": 3557504,
+      ".bss": 4464640,
+      ".BTF": 5183588,
+      ".data..percpu": 217088,
+      ".init.text": 599284,
+      ".init.data": 1220232,
+      "orc": 4945190
+    },
+    "payload_bytes": 57719320,
+    "payload_zstd3": 16680479,
+    "initramfs": 17860164,
+    "init_modules": 92,
+    "init_firmware": 4176165,
+    "init_drivers": "ahci sd_mod ext4 xhci-pci xhci-hcd ehci-pci usb-storage uas usbhid hid-generic simpledrm i915 nvme",
+    "modules": {
+      "count": 5585,
+      "stored": 166582761,
+      "decoded": 651236609,
+      "common": 58781894,
+      "zstd3": 166304026,
+      "regular": 173852055,
+      "allocated": 185753600,
+      "signature_trailers": 5585
+    }
+  },
+  "genesis": {
+    "release": "6.18.69-hollow",
+    "kernel_bytes": 14877184,
+    "image_sha": "a0c243c52ad1879d9d9777415cec37f799e0d48e99aa0a3a4cf74a46aa835164",
+    "compression": "gzip",
+    "sections": {
+      ".text": 16617776,
+      ".rodata": 7201254,
+      ".data": 3557504,
+      ".bss": 4464640,
+      ".BTF": 5183588,
+      ".data..percpu": 217088,
+      ".init.text": 599284,
+      ".init.data": 1220232,
+      "orc": 4945170
+    },
+    "payload_bytes": 57719324,
+    "payload_zstd3": 16680428,
+    "initramfs": 17436756,
+    "init_modules": 92,
+    "init_firmware": 4176165,
+    "init_drivers": "ahci sd_mod ext4 xhci-pci xhci-hcd ehci-pci usb-storage uas usbhid hid-generic simpledrm i915 nvme",
+    "modules": {
+      "count": 5585,
+      "stored": 646679944,
+      "decoded": 646679944,
+      "common": 58639624,
+      "zstd3": 162112237,
+      "regular": 653780630,
+      "allocated": 665313280,
+      "signature_trailers": 0
+    }
+  },
+  "ether": {
+    "release": "6.18.69-hollow-ether",
+    "kernel_bytes": 10408448,
+    "image_sha": "2cede0c60dc7b935890caeee66c6f7e32109ed492948c4db7b6e527e6227568d",
+    "compression": "zstd",
+    "sections": {
+      ".text": 13453944,
+      ".rodata": 5393318,
+      ".data": 3362432,
+      ".bss": 3764224,
+      ".BTF": 5140935,
+      ".data..percpu": 212992,
+      ".init.text": 519044,
+      ".init.data": 1144392,
+      "orc": 4229704
+    },
+    "payload_bytes": 51259456,
+    "payload_zstd3": 13495769,
+    "initramfs": 17445100,
+    "init_modules": 94,
+    "init_firmware": 4176165,
+    "init_drivers": "ahci sd_mod ext4 xhci-pci xhci-hcd ehci-pci usb-storage uas usbhid hid-generic simpledrm i915 nvme",
+    "modules": {
+      "count": 4521,
+      "stored": 103659845,
+      "decoded": 388255033,
+      "common": 52284238,
+      "zstd3": 103488330,
+      "regular": 109487603,
+      "allocated": 119201792,
+      "signature_trailers": 4521
+    }
+  }
+}
