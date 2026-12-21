@@ -1,0 +1,161 @@
+#!/usr/bin/python3 -I
+"""Rehearse dracut locally. The generated image stays under work/."""
+from compression import zstd
+from pathlib import Path
+import argparse, hashlib, json, os, re, stat, subprocess as sp, sys, tempfile
+
+ROOT=Path(__file__).resolve().parents[2]
+WORK=ROOT/'work'
+V={'stock':'6.18.69_1','genesis':'6.18.69-hollow','ether':'6.18.69-hollow-ether'}
+DRIVERS='ahci sd_mod ext4 xhci-pci xhci-hcd ehci-pci usb-storage uas usbhid hid-generic simpledrm i915 nvme'
+MODULES='bash base fs-lib rootfs-block kernel-modules udev-rules shutdown'
+REQUIRED=set('ahci libahci libata scsi_mod sd_mod ext4 jbd2 xhci-pci xhci-hcd ehci-pci usbhid hid-generic usb-storage uas simpledrm i915'.split())
+def ensure(test,msg):
+    if not test:raise SystemExit(msg)
+
+def cpio(fp):
+    def get(n):
+        b=fp.read(n)
+        ensure(len(b)==n,'Truncated cpio data')
+        return b
+    while True:
+        h=get(110)
+        ensure(h[:6] in (b'070701',b'070702'),'Unsupported initramfs record')
+        f=[int(h[i:i+8],16) for i in range(6,110,8)]
+        mode,size,n=f[1],f[6],f[11]
+        ensure(1<=n<=4096 and 0<=size<=64*1024**2,'Implausible file size')
+        name=get(n)
+        ensure(name[-1:]==b'\0','Invalid cpio name')
+        name=name[:-1].decode().removeprefix('./')
+        get(-(110+n)%4)
+        data=get(size)
+        get(-size%4)
+        if name=='TRAILER!!!':
+            ensure(not fp.read().strip(b'\0'),'Unexpected additional payload')
+            return
+        ensure(not name.startswith('/') and '..' not in Path(name).parts,'Unexpected cpio path')
+        yield name,mode,data
+
+def dependency_map(raw):
+    result={}
+    for row in raw.decode().splitlines():
+        path,deps=row.split(':',1)
+        ensure(path not in result,'Duplicate module in dependency index')
+        result[path]=set(deps.split())
+    return result
+
+def check_dependencies(tree,paths,index):
+    installed=dependency_map((tree/'modules.dep').read_bytes())
+    early=dependency_map(index)
+    ensure(early.keys()==paths and paths<=installed.keys(),'Wrong early module inventory')
+    for path in paths:
+        ensure(early[path]==installed[path] and early[path]<=paths,
+               'Missing or changed module dependencies for '+path)
+
+def inspect(image,tree,v):
+    seen=set()
+    modules=set()
+    firmware=set()
+    totals={'all':0,'firmware':0,'modules':0}
+    prefix='usr/lib/modules/'+v+'/'
+    paths=set()
+    index=b''
+    features=set()
+    executables={'init','usr/bin/udevd','usr/bin/blkid','usr/bin/mount'}
+    with zstd.open(image,'rb') as fp:
+        for name,mode,data in cpio(fp):
+            ensure(not re.search(r'(^|/)(?:shadow|gshadow|wireguard|system-connections|machine-id|\.ssh|private|home|root/[^/]+)(/|$)|\.(?:pem|key|p12)$',name),
+                   'Unexpected sensitive path '+name)
+            ensure(name not in seen,'Duplicate initramfs path '+name)
+            seen.add(name)
+            totals['all']+=len(data)
+            if name in executables:
+                ensure(stat.S_ISREG(mode) and mode&0o111 and data,'Invalid early executable '+name)
+            if name=='usr/lib/dracut/modules.txt':
+                features=set(data.decode().split())
+            if name==prefix+'modules.dep':
+                index=data
+            if name in (prefix+'modules.dep.bin',prefix+'modules.alias.bin'):
+                ensure(stat.S_ISREG(mode) and data,'Invalid early binary index')
+            if name=='etc/passwd':
+                ensure(all(len(fields:=row.split(b':'))==7 and fields[1] in (b'',b'x',b'*',b'!')
+                           for row in data.splitlines()),'Unexpected account data')
+            if name.startswith('usr/lib/firmware/'):
+                firmware.add(name)
+                totals['firmware']+=len(data)
+                source=Path('/')/name
+                if stat.S_ISLNK(mode):
+                    ensure(source.is_symlink() and os.fsencode(os.readlink(source))==data,
+                           'Incorrect firmware link')
+                elif not stat.S_ISDIR(mode):
+                    ensure(stat.S_ISREG(mode) and source.is_file() and source.read_bytes()==data,
+                           'Changed early firmware')
+            if re.match(r'(usr/)?lib/modules/[^/]+/',name):
+                ensure(name.startswith(prefix),'Incorrect kernel tree')
+            if name.endswith(('.ko','.ko.zst','.ko.xz','.ko.gz')):
+                ensure(stat.S_ISREG(mode) and name.startswith(prefix),'Unexpected module path')
+                src=tree/name[len(prefix):]
+                ensure(src.resolve().is_relative_to(tree.resolve()) and src.read_bytes()==data,
+                       'Dracut altered the installed module '+name)
+                modules.add(src.name.split('.ko')[0])
+                paths.add(name[len(prefix):])
+                totals['modules']+=len(data)
+    ensure(executables<=seen and set(MODULES.split())<=features,'Missing dracut boot or root support')
+    check_dependencies(tree,paths,index)
+    need=REQUIRED|({'nvme','nvme-core'} if v==V['ether'] else set())
+    ensure(need<=modules,'Missing modules '+','.join(sorted(need-modules)))
+    for path in ('init','usr/lib/modules/'+v+'/modules.dep.bin','usr/lib/modules/'+v+'/modules.alias.bin'):
+        ensure(path in seen,'Missing '+path)
+    ensure(any(n.endswith(('skl_dmc_ver1_27.bin.zst','skl_dmc_ver1_27.bin')) for n in firmware),
+           'Missing Skylake display firmware')
+    ensure(not any(re.search('/(amdgpu|radeon|nvidia|nouveau)/',n) for n in firmware),'Unexpected discrete GPU firmware')
+    return dict(kernel=v,image_bytes=image.stat().st_size,sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
+                modules=len(modules),firmware_files=len(firmware),file_bytes=totals,drivers=DRIVERS)
+
+def build_image(dest,tree,v):
+    ensure(dest.is_dir() and dest.resolve()==dest and not any(dest.iterdir()),'Need a new, empty image directory')
+    ensure(tree.name==v and (tree/'modules.dep').is_file(),'Missing module dependencies')
+    ensure(os.geteuid()!=0,'Unprivileged rehearsal only')
+    for d in ('tmp','conf.d'):(dest/d).mkdir()
+    (dest/'empty.conf').touch()
+    env=dict(PATH='/usr/bin:/usr/sbin:/bin:/sbin',LC_ALL='C',TZ='UTC',HOME=str(dest),
+             TMPDIR=str(dest/'tmp'),SOURCE_DATE_EPOCH='1797684570',ZSTD_NBTHREADS='1')
+    image=dest/('initramfs-'+v+'.img')
+    options=['dracut','--no-hostonly','--no-hostonly-cmdline','--no-uefi','--no-early-microcode',
+             '--reproducible','--nostrip','--conf',dest/'empty.conf','--confdir',dest/'conf.d',
+             '--tmpdir',dest/'tmp','--logfile',dest/'dracut.log','--kmoddir',tree,'--compress','zstd -q -T1 -3',
+             '--modules',MODULES,'--omit','drm','--drivers',DRIVERS,image,v]
+    with (dest/'messages').open('xb') as log:
+        result=sp.run(options,env=env,stdin=sp.DEVNULL,stdout=log,stderr=sp.STDOUT,cwd=dest)
+    ensure(result.returncode==0,'Review '+str(dest/'messages'))
+    with (dest/'contents').open('xb') as f:
+        sp.run(['lsinitrd',image],env=env,stdout=f,cwd=dest,check=True)
+    report=inspect(image,tree,v)
+    log=(dest/'messages').read_text(errors='replace')
+    ensure(not re.search(r'dracut\[E\]|FATAL:|[Ee]rror:',log),'Review '+str(dest/'messages'))
+    report['warnings']=len(re.findall(r'dracut\[W\]',log))
+    (dest/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+    return image,report
+
+def main():
+    os.umask(0o077)
+    ensure(os.geteuid()!=0 and (ROOT/'ether/configs/ether.config').is_file(),'Use the unprivileged Ether worktree')
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('kernel',choices=V)
+    parser.add_argument('--stage',type=Path)
+    args=parser.parse_args()
+    v=V[args.kernel]
+    prefix=Path('/')
+    if args.kernel=='ether':
+        prefix=args.stage or WORK/(WORK/'ether-stage-current').read_text().strip()
+        ensure(prefix.parent==WORK and prefix.resolve()==prefix and re.fullmatch(r'ether-stage\.[A-Za-z0-9_]+',prefix.name),'Invalid Ether stage')
+    else:
+        ensure(args.stage is None,'Do not override reference modules')
+    tree=prefix/'usr/lib/modules'/v
+    dest=Path(tempfile.mkdtemp(prefix='init-'+args.kernel+'.',dir=WORK))
+    print('Dracut rehearsal',dest.name,flush=True)
+    image,report=build_image(dest,tree,v)
+    (WORK/('init-'+args.kernel+'-current')).write_text(dest.name+'\n')
+    print(json.dumps(report))
+
+if __name__=='__main__':main()

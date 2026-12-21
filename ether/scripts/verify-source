@@ -1,0 +1,16 @@
+#!/bin/bash
+# Use the cached, public-only release keyring or acquire it with scripts/source.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+[[ $EUID != 0 && -f configs/hollow.config ]]
+cd work
+for f in linux-6.18.69.tar.xz linux-6.18.69.tar.sign stable.gpg; do
+    [[ -f $f && ! -L $f ]] || { echo "Missing $f. See scripts/source." >&2; exit 1; }
+done
+echo 'c69bc4aeda5eb41d8b150b2a019b9fdddffb6286c772ff6631a88c1f42c93a04  linux-6.18.69.tar.xz' | sha256sum -c -
+signer=647F28654894E3BD457199BE38DBBDC86092693E
+status=$(mktemp "$PWD/sigcheck.XXXXXXXX")
+xz -dc linux-6.18.69.tar.xz | gpgv --keyring "$PWD/stable.gpg" --status-fd 3 linux-6.18.69.tar.sign - 3>"$status"
+awk -v key="$signer" '$2=="VALIDSIG" && ($NF==key || $3==key) {valid=1} END{exit !valid}' "$status"
+echo 'Linux 6.18.69 digest and stable release signature verified'

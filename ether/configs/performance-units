@@ -1,0 +1,2 @@
+# Stock -O2 for units with measured stack regressions under -Os.
+lib/maple_tree.c

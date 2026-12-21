@@ -1,0 +1,121 @@
+#!/usr/bin/python3 -I
+"""Apply independent Ether tuning groups to the unmodified Genesis base and audit Kconfig."""
+import argparse,os,sys,tomllib,subprocess as sp,hashlib,re,json,shutil,tempfile
+from pathlib import Path
+root=Path(__file__).resolve().parents[2]
+os.chdir(root)
+os.umask(0o077)
+sys.dont_write_bytecode=True
+src=root/'work/linux-6.18.69'
+base=root/'configs/hollow.config'
+out=root/'work/resolved'
+tuning=root/'ether/tuning'
+release='6.18.69-hollow-ether'
+def check(cond,msg):
+    if not cond:sys.exit(msg)
+def parse(text):
+    s={}
+    for line in text.splitlines():
+        m=re.fullmatch(r'(?:# )?CONFIG_(\w+)(?:=(.+)| is not set)',line)
+        if not m:continue
+        check(m[1] not in s,'Duplicate CONFIG_'+m[1])
+        s[m[1]]=m[2] or 'n'
+    return s
+def line(k,v):return '# CONFIG_'+k+' is not set' if v=='n' else 'CONFIG_'+k+'='+v
+def groups():
+    g={}
+    seen=set()
+    for fn in sorted(tuning.glob('*.toml')):
+        obj=tomllib.loads(fn.read_text())
+        targets={}
+        for v,key in [('n','disable'),('y','enable')]:
+            for name in obj.get(key,[]):
+                check(name not in targets,'Duplicate '+name)
+                targets[name]=v
+        check(not (targets.keys() & obj.get('set',{}).keys()),'Contradictory settings')
+        targets.update(obj.get('set',{}))
+        check(not (seen & targets.keys()),'Overlapping groups '+str(seen & targets.keys()))
+        seen.update(targets)
+        g[fn.stem]=dict(**obj,targets=targets)
+    return g
+def environment():
+    return dict(PATH='/usr/bin:/usr/sbin:/bin:/sbin',HOME=str(Path.home()),LANG='C',LC_ALL='C',TZ='UTC',TMPDIR=str(root/'work/tmp'),KBUILD_BUILD_USER='hollow',KBUILD_BUILD_HOST='ether',KBUILD_BUILD_VERSION='1',SOURCE_DATE_EPOCH='1797684570',KBUILD_BUILD_TIMESTAMP='Sat Dec 19 12:49:30 UTC 2026')
+def resolve(path,options):
+    # Start every resolution from Genesis. Never inherit accidental output edits.
+    original=base.read_text().splitlines()
+    todo=options.copy()
+    buf=[]
+    for old in original:
+        m=re.fullmatch(r'(?:# )?CONFIG_(\w+)(?:=.+| is not set)',old)
+        if m and m[1] in todo:buf.append(line(m[1],todo.pop(m[1])))
+        else:buf.append(old)
+    buf.extend(line(k,v) for k,v in todo.items())
+    config=path/'.config'
+    config.write_text('\n'.join(buf)+'\n')
+    with tempfile.TemporaryDirectory(dir=root/'work/tmp',prefix='resolve.') as scratch:
+        env=environment()
+        env['TMPDIR']=scratch
+        sp.run(['nice','-n','15','ionice','-c3','make','-s','-C',str(src),'O='+str(path),'-j3','olddefconfig'],check=True,env=env)
+    return config.read_text()
+def requirements(after,before):
+    keep="""SMP X86_64 CPU_SUP_INTEL X86_MCE_INTEL ACPI ACPI_THERMAL THERMAL SENSORS_CORETEMP
+    ACPI_SLEEP PM_SLEEP SUSPEND HIBERNATION CPU_FREQ X86_INTEL_PSTATE INTEL_IDLE
+    PCI PCIEPORTBUS INTEL_IOMMU INTEL_IOMMU_DEFAULT_ON EFI EFI_STUB EFI_PARTITION EFIVAR_FS
+    MODULES MODULE_UNLOAD MODULE_SIG MODULE_SIG_SHA512 MODULE_DECOMPRESS BLK_DEV_INITRD RD_GZIP RD_ZSTD
+    BLK_DEV_SD SCSI ATA SATA_AHCI EXT4_FS VFAT_FS FAT_FS EXFAT_FS NTFS3_FS ISO9660_FS UDF_FS
+    SQUASHFS FUSE_FS OVERLAY_FS BTRFS_FS XFS_FS CIFS NFS_FS BLK_DEV_DM DM_CRYPT MD BLK_DEV_LOOP
+    DEVTMPFS TMPFS TMPFS_POSIX_ACL PROC_FS SYSFS SYSFS_SYSCALL SYSVIPC POSIX_MQUEUE
+    PREEMPT PREEMPT_DYNAMIC HZ_1000 NO_HZ_FULL HIGH_RES_TIMERS
+    DRM DRM_I915 DRM_KMS_HELPER DRM_DISPLAY_HELPER DRM_SIMPLEDRM DRM_FBDEV_EMULATION
+    USB USB_XHCI_HCD USB_XHCI_PCI USB_EHCI_HCD USB_HID USB_STORAGE USB_UAS USB_AUDIO
+    HID HID_GENERIC HID_PLAYSTATION INPUT_EVDEV INPUT_JOYDEV INPUT_UINPUT UHID HIDRAW
+    SND SND_PCM SND_USB_AUDIO SND_SOC_INTEL_AVS SND_HDA_INTEL SND_HDA_CODEC_REALTEK SND_HDA_CODEC_ALC269
+    SND_HDA_CODEC_HDMI_INTEL SND_HDA_I915 VIDEO_DEV MEDIA_CONTROLLER USB_VIDEO_CLASS USB_GSPCA
+    BT BT_HCIBTUSB BT_HIDP RFKILL CFG80211 CFG80211_REQUIRE_SIGNED_REGDB MAC80211 RTL8XXXU E1000E
+    WIREGUARD NET INET IPV6 INET_DIAG PACKET IP_MULTIPLE_TABLES IPV6_MULTIPLE_TABLES TUN VETH BRIDGE
+    NETFILTER NF_TABLES NF_TABLES_INET NFT_CT NF_CONNTRACK NF_NAT NETFILTER_XTABLES IP_NF_IPTABLES
+    IP6_NF_IPTABLES IP_NF_FILTER IP6_NF_FILTER NET_NS USER_NS PID_NS IPC_NS UTS_NS TIME_NS
+    NAMESPACES CGROUPS CGROUP_BPF MEMCG SECCOMP SECCOMP_FILTER UNIX FUTEX MEMFD_CREATE EVENTFD
+    BPF_SYSCALL BPF_JIT BPF_LSM BPF_EVENTS DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES KPROBES FTRACE
+    MICROCODE RANDOMIZE_BASE STACKPROTECTOR_STRONG STRICT_KERNEL_RWX STRICT_MODULE_RWX
+    FORTIFY_SOURCE HARDENED_USERCOPY INIT_STACK_ALL_ZERO LIST_HARDENED SLAB_FREELIST_HARDENED
+    SECURITY SECURITY_APPARMOR SECURITY_YAMA SECURITY_LANDLOCK SECURITY_LOCKDOWN_LSM
+    CPU_MITIGATIONS MITIGATION_GDS X86_KERNEL_IBT IA32_EMULATION
+    TPM TCG_TPM WATCHDOG MAGIC_SYSRQ PRINTK KALLSYMS UNWINDER_ORC DEBUG_FS IKCONFIG_PROC
+    FW_LOADER FW_LOADER_COMPRESS_ZSTD KVM_INTEL VIRTIO VHOST_NET VHOST_VSOCK VFIO_IOMMU_TYPE1
+    SLUB SLUB_CPU_PARTIAL SWAP ZRAM ZRAM_BACKEND_LZ4 ZSMALLOC""".split()
+    patterns=r'(?:MITIGATION_|CPU_MITIGATIONS|SECURITY_|STRICT_|HARDENED_|RANDOMIZE_|SLAB_FREELIST_|KASAN|DRM_I915|NETFILTER_|NFT_|NF_TABLES|IP6?_NF_|CGROUP|USER_NS|NAMESPACES|SECCOMP|BPF_|FW_LOADER|IKCONFIG|TCG_|X86_INTEL_|SND_SOC_INTEL_|SND_SOC_SOF_INTEL_|WIREGUARD|RTL8XXXU|USB_XHCI|SND_USB_AUDIO|HID_PLAYSTATION|CRYPTO_USER_API|STACKPROTECTOR|PAGE_TABLE_ISOLATION|X86_CET|PROC_PAGE_MONITOR)'
+    watched=set(keep)|{k for k in before if re.match(patterns,k)}
+    # Xen virtual TPM vanishes with Xen. Firmware debug messages require DYNAMIC_DEBUG.
+    # Keep every actual firmware-loading path and every hardware TPM path.
+    watched-= {'TCG_XEN','FW_LOADER_DEBUG'}
+    lost=[(k,before[k],after.get(k,'n')) for k in sorted(watched) if before.get(k,'n')!='n' and before[k]!=after.get(k,'n')]
+    return lost,len([k for k in watched if before.get(k,'n')!='n'])
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--steps',action='store_true',help='save a fresh cumulative Kconfig checkpoint after each group')
+    p.add_argument('--preview',action='store_true',help='inspect changes before accepting the frozen candidate')
+    args=p.parse_args()
+    check(os.geteuid()!=0 and Path('work/ether-source-ready').is_file(),'Extract the verified source as the build user first')
+    check(hashlib.sha256(base.read_bytes()).hexdigest()=='b2d7ac221046b425780aa24b41699ee918f4cafd1b1970160207b8bba76a319d','Genesis input changed')
+    before=parse(base.read_text())
+    opts={}
+    gs=groups()
+    out.mkdir(exist_ok=True)
+    for name,g in gs.items():
+        opts.update(g['targets'])
+        if args.steps or name==list(gs)[-1]:
+            text=resolve(out,opts)
+            (out/(name+'.config')).write_text(text)
+            after=parse(text)
+            print(name,'changed',sum(after.get(k,'n')!=before.get(k,'n') for k in set(after)|set(before)),flush=True)
+    lost,protected=requirements(after,before)
+    print('Protected active settings',protected,'deviations',lost)
+    mismatches=[(k,v,after.get(k,'n')) for k,v in opts.items() if after.get(k,'n')!=v]
+    print('Unresolved requests',mismatches)
+    check(not lost and not mismatches,'Resolve the discrepancies before building')
+    check(after['LOCALVERSION']=='"-hollow-ether"' and after['LOCALVERSION_AUTO']=='n','Unsafe suffix')
+    if not args.preview:
+        check(text==(root/'ether/configs/ether.config').read_text(),'Candidate changed. Re-review before building.')
+    print('Ether config SHA256',hashlib.sha256(text.encode()).hexdigest())
+if __name__=='__main__':main()

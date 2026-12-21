@@ -1,0 +1,46 @@
+#!/usr/bin/python3 -I
+"""Check the frozen release and both configuration tables offline with Python 3.11+."""
+import csv
+import hashlib
+from pathlib import Path
+import runpy
+
+api=runpy.run_path(str(Path(__file__).with_name('configure')))
+check=api['check']
+sources=[
+    ('configs/void-6.18.69_1.config','9de544e625949ff46cf96153fedfdab30f366da5955ff27baaccf9fe189f5168'),
+    ('configs/hollow.config','b2d7ac221046b425780aa24b41699ee918f4cafd1b1970160207b8bba76a319d'),
+    ('ether/configs/ether.config','3fe2b67f0727da4f425a2a828b3e92fc79fb457fbf1d67e329be21dbc5f2dd6e')]
+configs=[]
+for path,digest in sources:
+    data=Path(path).read_bytes()
+    check(hashlib.sha256(data).hexdigest()==digest,'Configuration changed: '+path)
+    configs.append(api['parse'](data.decode()))
+stock,genesis,ether=configs
+groups=api['groups']()
+targets={name:value for group in groups.values() for name,value in group['targets'].items()}
+check(len(groups)==25 and len(targets)==400,'Group count or request count changed')
+for name,value in targets.items():
+    check(ether.get(name,'n')==value,'Unresolved request CONFIG_'+name)
+lost,protected=api['requirements'](ether,genesis)
+check(not lost and protected==556,'Protected configuration mismatch')
+check(ether['LOCALVERSION']=='"-hollow-ether"' and ether['LOCALVERSION_AUTO']=='n','Wrong release suffix')
+check(Path('ether/configs/performance-units').read_text().splitlines()[-1]=='lib/maple_tree.c',
+      'Maple Tree performance exception missing')
+def rows(name):
+    with (Path('ether/reports')/name).open(newline='') as f:
+        return list(csv.DictReader(f,delimiter='\t'))
+all_rows=rows('inventory.tsv')
+keys=sorted(set(stock)|set(genesis)|set(ether))
+check([r['symbol'] for r in all_rows]==['CONFIG_'+k for k in keys],'Incomplete or reordered symbol inventory')
+delta=[]
+effective=0
+for k,row in zip(keys,all_rows):
+    check([row[c] for c in ('void','genesis','ether')]==[cfg.get(k,'absent') for cfg in configs],
+          'Incorrect table values for CONFIG_'+k)
+    if genesis.get(k)!=ether.get(k):
+        delta.append(row)
+        effective+=genesis.get(k,'n')!=ether.get(k,'n')
+check(rows('delta.tsv')==delta and effective==1332 and len(delta)==1487,'Delta report mismatch')
+print(f'Ether verified. {len(keys)} symbols, {len(groups)} groups, {len(targets)} requests, {protected} protected settings.')
+print(f'{effective} effective differences from Genesis and {len(delta)-effective} visibility changes.')

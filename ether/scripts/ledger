@@ -1,0 +1,122 @@
+#!/usr/bin/python3 -I
+"""Map the complete Kconfig result to the independent group that introduced each change."""
+from pathlib import Path
+import csv,sys,re,collections,runpy,json,hashlib
+g=runpy.run_path(str(Path(__file__).with_name('configure')))
+root=g['root']
+parse=g['parse']
+groups=g['groups']()
+stock=parse(Path('configs/void-6.18.69_1.config').read_text())
+base=parse(g['base'].read_text())
+before=base
+dest=Path('ether/reports')
+dest.mkdir(exist_ok=True)
+changes=collections.defaultdict(list)
+allnames=set(base)|set(stock)
+out=g['out']
+for name in groups:
+    path=out/(name+'.config')
+    after=parse(path.read_text())
+    allnames.update(after)
+    for k in set(after)|set(before):
+        if before.get(k)!=after.get(k):changes[k].append(name)
+    before=after
+final=before
+if path.read_bytes()!=Path('ether/configs/ether.config').read_bytes():sys.exit('Regenerate checkpoints for this candidate first')
+def keyval(c,k):return c.get(k,'absent')
+def same(k):return base.get(k,'n')==final.get(k,'n')
+def explanation(k,group):
+    special={
+      'EROFS_FS_ZIP_LZMA_DEFAULT_MAX_STREAMS':'EROFS caps its LZMA stream count at the configured CPU limit. Eight still exceeds the four physical cores.',
+      'X86_REQUIRED_FEATURE_PGE':'Dropping Xen PV requires hardware global page support. The target CPU reports pge.',
+      'X86_REQUIRED_FEATURE_PSE':'Dropping Xen PV requires hardware large page support. The target CPU reports pse.',
+      'X86_DISABLED_FEATURE_XENPV':'Compile out a Xen-PV-only feature check after Xen removal.',
+      'X86_DISABLED_FEATURE_SEV_SNP':'The SVM guest path for secure nested paging is unavailable on this Intel host.',
+      'MII':'The last selected built-in MII consumer disappears. The helper remains available on demand. e1000e is still built in.',
+      'NVME_CORE':'The PCI NVMe controller no longer forces the core into the base image. Both become modules.',
+      'TCG_XEN':'Only the Xen virtual TPM transport disappears. The hardware TPM, TIS interface and RNG remain.',
+      'FW_LOADER_DEBUG':'No dynamic firmware filename or SHA-256 debug prints. Firmware lookup, validation policy and compressed loading are unchanged.',
+      'PM_GENERIC_DOMAINS':'The last selecting device disappears. ACPI suspend, thermal drivers and runtime power management are independently protected. A real suspend cycle still needs testing.',
+      'PM_GENERIC_DOMAINS_SLEEP':'Follows the generic power-domain provider code. Verify sleep and wake before adoption.',
+      'HMM_MIRROR':'No remaining driver selects the removed GPU memory mirror path. Confirm i915 acceleration after boot.',
+      'ARCH_HAS_DMA_OPS':'On x86 only GART_IOMMU or XEN select these custom DMA hooks. Neither applies to the Intel host. Keep Intel IOMMU and standard DMA and verify disk and GPU activity after boot.',
+      'CGROUP_RDMA':'Retain cgroup support even without InfiniBand hardware.'}
+    if k in special:return special[k]
+    if same(k):return 'Hidden or newly visible disabled Kconfig entry. No enabled code change.'
+    if k in groups[group]['targets']:return 'Explicit selection in '+group+'.'
+    return 'Resolved by Kconfig after '+group+' changed dependencies, selects or defaults.'
+# Collect Kconfig prompts and definition locations from the pinned source, not live system help.
+source=g['src']
+defs=collections.defaultdict(list)
+for f in sorted(source.rglob('Kconfig*')):
+    if not f.is_file():continue
+    rel=f.relative_to(source).as_posix()
+    if rel.startswith(('tools/','scripts/kconfig/tests/','Documentation/')):continue
+    if rel.startswith('arch/') and rel!='arch/Kconfig' and not rel.startswith('arch/x86/'):continue
+    data=f.read_text(errors='replace').splitlines()
+    for i,s in enumerate(data):
+        m=re.fullmatch(r'\s*(?:menu)?config\s+(\w+)\s*',s)
+        if not m or m[1] not in allnames:continue
+        prompt=''
+        for nxt in data[i+1:i+14]:
+            if re.match(r'^(?:menu)?config\b|^\s*(?:help|---help---)\b',nxt):break
+            q=re.match(r'\s*(?:tristate|string|bool|int|hex|prompt)\s+"([^"]+)"',nxt)
+            if q:prompt=q[1];break
+        defs[m[1]].append([f'{rel}:{i+1}',prompt])
+counts=collections.defaultdict(collections.Counter)
+header=['symbol','void','genesis','ether','effect','groups','selection','Kconfig location','prompt','purpose','expected benefit','compatibility risk','resolution note']
+with (dest/'inventory.tsv').open('w') as table,(dest/'delta.tsv').open('w') as diff:
+    both=[csv.writer(f,delimiter='\t',lineterminator='\n') for f in (table,diff)]
+    for w in both:w.writerow(header)
+    for k in sorted(allnames):
+        changed=base.get(k)!=final.get(k)
+        reason=changes.get(k,[])
+        direct=[n for n,group in groups.items() if k in group['targets']]
+        owner=(direct or reason or [''])[-1]
+        info=groups.get(owner,{})
+        if not changed:effect='retained'
+        elif same(k):effect='visibility'
+        elif base.get(k)=='y' and final.get(k)=='m':effect='modularized'
+        elif base.get(k)=='m' and final.get(k,'n')=='n':effect='module selector off'
+        elif base.get(k)=='y' and final.get(k,'n')=='n':effect='built-in/feature selector off'
+        else:effect='value or selector'
+        if changed:counts[owner][effect]+=1
+        row=['CONFIG_'+k,keyval(stock,k),keyval(base,k),keyval(final,k),effect,','.join(reason),
+             'direct' if direct else ('derived' if changed else 'unchanged'),
+             ' | '.join(a for a,b in defs[k]),next((b for a,b in defs[k] if b),'')]
+        row.extend(info.get(field,'') for field in ('purpose','benefit','risk'))
+        row.append(explanation(k,owner) if changed else 'Retained from Genesis.')
+        both[0].writerow(row)
+        if changed:both[1].writerow(row)
+totals=sum(counts.values(),collections.Counter())
+def qty(n,term):
+    return f'{n:,} {term}'+('' if n==1 else 's')
+details=['# Ether configuration proposal','',
+'This report covers the Linux 6.18.69 Ether configuration for the Intel desktop. Every difference from Genesis is listed in [delta.tsv](delta.tsv). [inventory.tsv](inventory.tsv) includes the unchanged and disabled options as well as the Void values. The counts describe selections. See the measurements for memory and disk usage.','',
+'## Reading the audit','',
+'Each group is a separate TOML file and a separate Git commit. Kconfig resolves the groups cumulatively from the same Genesis input. The ledger records the step that changes each derived value, its prompt and source location where available, the intended effect and the cost. A helper shared by multiple drivers can disappear only when its final consumer goes away.','',
+'An absent option and a disabled option both contribute no enabled code. The visibility rows track that distinction. A Boolean can select code inside a module, a build policy or a dependency. Counting Boolean selectors does not measure built-in bytes. A module selector is not necessarily one module file.','',
+'| Measure | Count |','| --- | ---: |',f'| Genesis symbols | {len(base):,} |',f'| Ether symbols | {len(final):,} |',f'| Distinct names inspected | {len(allnames):,} |',f'| Effective value differences | {sum(totals.values())-totals["visibility"]:,} |',f'| Visibility differences only | {totals["visibility"]:,} |',f'| Protected active selections retained | {g["requirements"](final,base)[1]} |','',
+'The checks cover mitigation and hardening choices, the display, sound, hardware-monitoring, storage and networking paths, core filesystems, firmware loading, namespaces, cgroups, eBPF and seccomp. The hardware TPM stays enabled. Only the Xen-specific TPM interface and the firmware debug logger leave their respective watched families.','',
+'## How the changes resolve','',
+f'{len(groups)} independent groups make {sum(len(x["targets"]) for x in groups.values()):,} explicit requests. Kconfig resolves additional differences through dependencies, selections and defaults. Each changed row includes its purpose, expected benefit and compatibility cost.','',
+'| Type of change | Count |','| --- | ---: |',
+f'| Module selectors removed | {totals["module selector off"]:,} |',
+f'| Built-in or feature selectors removed | {totals["built-in/feature selector off"]:,} |',
+f'| Built-in to loadable | {totals["modularized"]:,} |',
+f'| Other value or selector changes | {totals["value or selector"]:,} |',
+f'| Visibility only | {totals["visibility"]:,} |','',
+'Local NVMe and its core become loadable because the system boots from AHCI. MII also becomes loadable after its last built-in consumer disappears. The Intel e1000e driver remains built in. Boot storage needs no new driver, and the dracut test retains NVMe as a recovery option.','',
+'## Why some vendor features remain','',
+'- Keep CPU vendor recognition, machine-check infrastructure, AMD memory encryption support and mitigation selections. CPU_SUP_HYGON selects CPU_SUP_AMD in arch/x86/Kconfig.cpu. In arch/x86/Kconfig, keeping multicore priority scheduling and ACPI with this vendor coverage retains AMD P-state. The legacy Opteron topology probe also remains. ACPI NUMA takes precedence. The current Intel power driver is unchanged.',
+'- Keep the HDMI codec family. Individual Intel, AMD and NVIDIA choices in sound/hda/codecs/hdmi/Kconfig require EXPERT. Enabling it solely for a handful of unloaded modules would expose unrelated choices. The discrete GPUs themselves remain excluded.',
+'- Retain common recovery, hotplug, USB-C and virtual device interfaces as well as uncertain shared dependencies. Some unrelated motherboard and sensor modules remain loadable and take disk space. Test the smaller build before attempting more reductions.','',
+'## Groups','']
+for slug,group in groups.items():
+    cc=counts[slug]
+    details.extend(['### '+group['title'],'',f'[{slug}](../tuning/{slug}.toml) · {qty(len(group["targets"]),"requested setting")} · {qty(sum(cc.values())-cc["visibility"],"effective difference")} · {qty(cc["visibility"],"visibility change")}','',group['purpose'],'',group['benefit'],'','**Trade-off.** '+group['risk'],''])
+details.extend(['## Reversing a group','','Revert the corresponding tuning commit in an uninstalled development branch. Run `ether/scripts/configure --steps --preview`. Review all implicit changes, especially where several groups select the same helper. Regenerate the frozen candidate and both tables only after review. The build rejects drift against the reviewed snapshot. Never reuse a release name that has been installed.',''])
+(dest/'PROPOSAL.md').write_text('\n'.join(details))
+print('Counts',dict(totals))
+print('Definitions without a matching Kconfig source',len([k for k in allnames if not defs[k]]))
+print('Direct changes',sum(len(x['targets']) for x in groups.values()))

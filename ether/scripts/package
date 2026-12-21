@@ -1,0 +1,71 @@
+#!/bin/bash
+# Stage only into an empty private directory. No installation or host hooks.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+export LC_ALL=C PATH=/usr/bin:/usr/sbin:/bin:/sbin TZ=UTC
+[[ $# == 0 && $EUID != 0 && -f ether/configs/ether.config && $(pwd -P) == "$PWD" ]]
+[[ $(xbps-uhelper arch) == x86_64-musl && -d work && ! -L work && ! -L dist ]]
+unset KBUILD_OUTPUT KBUILD_SRC KBUILD_EXTMOD KCONFIG_CONFIG KCONFIG_ALLCONFIG KBUILD_EXTRA_SYMBOLS KBUILD_CFLAGS KCFLAGS KCPPFLAGS KAFLAGS CFLAGS CXXFLAGS LDFLAGS ARCH CROSS_COMPILE MAKEFLAGS LOCALVERSION LLVM GCC_COLORS HOLLOW_PROFILE INSTALL_MOD_PATH MODLIB
+export KBUILD_BUILD_USER=hollow KBUILD_BUILD_HOST=ether KBUILD_BUILD_VERSION=1
+export SOURCE_DATE_EPOCH=1797684570
+export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T UTC %Y')"
+export TMPDIR
+TMPDIR=$(mktemp -d "$PWD/work/tmp/package.XXXXXXXX")
+exec 8>work/ether.lock
+flock -n 8 || { echo 'An Ether build or stage is active.'; exit 1; }
+v=6.18.69-hollow-ether
+src="$PWD/work/linux-6.18.69"
+out="$PWD/work/ether-build"
+[[ ! -L $out && ! -L $src && -s $out/vmlinux && -s $out/System.map && -s $out/modules.order ]]
+for f in "/boot/hollow/$v" "/boot/vmlinuz-$v" "/boot/config-$v" "/boot/System.map-$v" "/boot/initramfs-$v.img" "/usr/lib/modules/$v"; do
+    [[ ! -e $f && ! -L $f ]] || { echo "Stop, already present $f"; exit 1; }
+done
+if xbps-query -p pkgver hollow-ether >/dev/null 2>&1; then echo 'Ether already installed. Stop.'; exit 1; fi
+cmp "$out/.config" ether/configs/ether.config
+[[ $(cat "$out/include/config/kernel.release") == "$v" ]]
+grep -Fxq "#define UTS_RELEASE \"$v\"" "$out/include/generated/utsrelease.h"
+file "$out/arch/x86/boot/bzImage" | grep -F "$v "
+ether/scripts/check-image
+ether/scripts/check-flags
+ether/scripts/verify-source
+stage=$(mktemp -d "$PWD/work/ether-stage.XXXXXXXX")
+echo "Private package stage $stage"
+boot="$stage/boot/hollow/$v"
+mods="$stage/usr/lib/modules/$v"
+mkdir -p "$boot" "$mods"
+install -m644 "$out/arch/x86/boot/bzImage" "$boot/vmlinuz-$v"
+install -m644 "$out/.config" "$boot/config-$v"
+install -m600 "$out/System.map" "$boot/System.map-$v"
+# Kbuild signs stripped modules before Zstandard compression. The stage starts empty.
+scripts/guard make -s -C "$src" O="$out" -j3 INSTALL_MOD_PATH="$stage/usr" \
+    MODLIB="$mods" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
+[[ -L $mods/build && $(readlink -f "$mods/build") == "$out" ]]
+mv -n "$mods/build" "$stage.build-link"
+[[ ! -e $mods/build && ! -L $mods/build ]]
+nice -n 15 ionice -c3 depmod -a -e -F "$out/System.map" -b "$stage/usr" "$v" 2>"$stage.depmod"
+if [[ -s $stage.depmod ]]; then echo "Review depmod diagnostics in $stage.depmod"; exit 1; fi
+find "$stage/usr" "$stage/boot" -type d -exec chmod 755 {} +
+find "$mods" -type f -exec chmod 644 {} +
+scripts/guard ether/scripts/check-modules "$stage"
+scripts/guard ether/scripts/initramfs-test ether --stage "$stage"
+mkdir -p dist
+dest=$(mktemp -d "$PWD/dist/ether.XXXXXXXX")
+echo "Local XBPS repository $dest"
+archive=hollow-ether-6.18.69_1.x86_64-musl.xbps
+(
+    root=$PWD
+    cd "$dest"
+    "$root/scripts/guard" xbps-create -q -A x86_64-musl -n hollow-ether-6.18.69_1 -l GPL-2.0-only \
+      -s 'hollow v0.2 Ether for Void musl, manual boot entry only' "$stage"
+    xbps-rindex -a "$archive"
+    xbps-query -i --repository="$dest" -Rf hollow-ether >files.txt
+    "$root/scripts/guard" "$root/ether/scripts/check-package" "$archive" "$stage" files.txt
+    xbps-install -i -n -R "$dest" hollow-ether >dry-run.txt
+    awk 'NR != 1 || $1!="hollow-ether-6.18.69_1" || $2!="install" || $3!="x86_64-musl" {bad=1} END{exit bad || NR!=1}' dry-run.txt
+    sha256sum "$archive" x86_64-musl-repodata files.txt dry-run.txt > SHA256SUMS
+    sha256sum -c SHA256SUMS
+)
+printf '%s\n' "${stage##*/}" >work/ether-stage-current
+printf '%s\n' "${dest##*/}" >work/ether-package-current
+echo 'Verified offline. The package is uninstalled and has no boot hooks.'

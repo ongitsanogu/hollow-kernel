@@ -1,0 +1,25 @@
+#!/usr/bin/python3 -I
+"""Confirm that Kbuild applied the reviewed exceptions and preserved the default target."""
+from pathlib import Path
+import shlex, re, sys
+root=Path(__file__).resolve().parents[2]
+out=root/'work/ether-build'
+units=(root/'ether/configs/performance-units').read_text().splitlines()
+exceptions={Path(l).with_suffix('.o') for l in units if l and not l.startswith('#')}
+stems={p.stem for p in exceptions}
+if len(stems)!=len(exceptions):sys.exit('Ambiguous object stem')
+seen=set()
+for name in stems:
+    for c in out.rglob('.'+name+'.o.cmd'):
+        obj=(c.parent/(name+'.o')).relative_to(out)
+        args=shlex.split(c.open().readline().split(':= ',1)[1].split(';')[0])
+        if obj not in exceptions or '-O2' not in args or '-Os' in args or '-march=x86-64' not in args:
+            sys.exit('Unexpected compiler policy for '+str(obj))
+        seen.add(obj)
+if seen!=exceptions:sys.exit('Unbuilt compiler exceptions '+str(exceptions-seen))
+for target in ['kernel/sched/core.o','mm/slub.o','drivers/gpu/drm/i915/i915_driver.o']:
+    obj=out/target
+    line=obj.with_name('.'+obj.name+'.cmd').open().readline()
+    if ' -Os ' not in line or ' -O2 ' in line or ' -march=x86-64 ' not in line:
+        sys.exit('Unexpected normal flags for '+target)
+print('Verified default size and target flags and',len(seen),'performance exceptions')

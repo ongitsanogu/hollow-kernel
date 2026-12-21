@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+"""Verify release, embedded configuration and signing certificate in the x86 boot image."""
+from pathlib import Path
+from compression import zstd
+import hashlib, os, struct, sys, zlib
+
+ROOT=Path(__file__).resolve().parents[2]
+WORK=ROOT/'work'
+VERSIONS={'stock':'6.18.69_1','genesis':'6.18.69-hollow','ether':'6.18.69-hollow-ether'}
+def ensure(ok,why):
+    if not ok:sys.exit(why)
+def decode(image):
+    # Documentation/arch/x86/boot.rst, boot protocol 2.08 and newer.
+    ensure(image[0x202:0x206]==b'HdrS' and struct.unpack_from('<H',image,0x206)[0]>=0x208,'Expected modern x86 image')
+    relative,length=struct.unpack_from('<II',image,0x248)
+    start=512*(1+(image[0x1f1] or 4))+relative
+    ensure(relative and length and start+length<=len(image),'Out-of-bounds compressed payload')
+    blob=image[start:start+length]
+    if blob.startswith(b'\x1f\x8b'):
+        return 'gzip',zlib.decompress(blob,31)
+    if blob.startswith(b'\x28\xb5\x2f\xfd'):
+        stream=zstd.ZstdDecompressor()
+        data=stream.decompress(blob)
+        ensure(stream.eof,'Incomplete Zstandard frame')
+        return 'zstd',data
+    raise SystemExit('Unrecognized compression')
+def check_image(label,elf):
+    v=VERSIONS[label]
+    ensure(b'Linux version '+v.encode()+b' ' in elf,'Wrong release in payload')
+    ref={'stock':'configs/void-6.18.69_1.config','genesis':'configs/hollow.config',
+         'ether':'ether/configs/ether.config'}[label]
+    # kernel/configs.c encloses exactly one gzip stream between these markers.
+    start,end=b'IKCFG_ST',b'IKCFG_ED'
+    ensure(elf.count(start)==elf.count(end)==1,'Missing or repeated embedded config')
+    a=elf.index(start)+len(start)
+    b=elf.index(end)
+    ensure(a<b and b-a<1024**2,'Unexpected config bounds')
+    decoder=zlib.decompressobj(31)
+    config=decoder.decompress(elf[a:b],1024**2)
+    ensure(decoder.eof and not decoder.unused_data and config==(ROOT/ref).read_bytes(),
+           'Embedded config differs from the reviewed '+label+' file')
+    if label=='ether':
+        cert=(WORK/'ether-build/certs/signing_key.x509').read_bytes()
+        ensure(len(cert)>=400 and elf.count(cert)==1,'Signing certificate missing or duplicated in the boot image')
+
+if __name__=='__main__':
+    ensure(os.geteuid()!=0 and len(sys.argv)==1,'Run as the build user without arguments')
+    image=(WORK/'ether-build/arch/x86/boot/bzImage').read_bytes()
+    method,elf=decode(image)
+    ensure(method=='zstd','Unexpected image compression')
+    check_image('ether',elf)
+    print('Verified release, embedded config and certificate in bzImage',hashlib.sha256(image).hexdigest())

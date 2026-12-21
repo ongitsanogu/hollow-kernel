@@ -1,0 +1,68 @@
+#!/bin/bash
+# Unprivileged Ether build. No installation, root access, boot updates or source edits.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+[[ $EUID != 0 && $PWD == "$(pwd -P)" && ! -L work && -f ether/configs/ether.config ]]
+[[ $(xbps-uhelper arch) == x86_64-musl ]]
+[[ $# == 0 || ( $# == 1 && $1 == --config-only ) ]]
+export LC_ALL=C PATH=/usr/bin:/usr/sbin:/bin:/sbin TZ=UTC
+unset KBUILD_OUTPUT KBUILD_SRC KBUILD_EXTMOD KCONFIG_CONFIG KCONFIG_ALLCONFIG KBUILD_EXTRA_SYMBOLS KBUILD_CFLAGS KCFLAGS KCPPFLAGS KAFLAGS CFLAGS CXXFLAGS LDFLAGS ARCH CROSS_COMPILE MAKEFLAGS LOCALVERSION LLVM GCC_COLORS HOLLOW_PROFILE INSTALL_MOD_PATH MODLIB
+export KBUILD_BUILD_USER=hollow KBUILD_BUILD_HOST=ether KBUILD_BUILD_VERSION=1
+export SOURCE_DATE_EPOCH=1797684570
+export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T UTC %Y')"
+mkdir -p "$PWD/work/tmp"
+# An interrupted make may have left its PID-named jobserver FIFO behind.
+export TMPDIR
+TMPDIR=$(mktemp -d "$PWD/work/tmp/build.XXXXXXXX")
+exec 8>work/ether.lock
+flock -n 8 || { echo 'An Ether build or staging job is active.'; exit 1; }
+v=6.18.69-hollow-ether
+src="$PWD/work/linux-6.18.69"
+out="$PWD/work/ether-build"
+# A config-only check does not create a boot image or package.
+if [[ $# == 0 ]]; then
+    for f in "/boot/hollow/$v" "/boot/vmlinuz-$v" "/boot/config-$v" "/boot/System.map-$v" "/boot/initramfs-$v.img" "/usr/lib/modules/$v"; do
+        [[ ! -e $f && ! -L $f ]] || { echo "Collision at $f"; exit 1; }
+    done
+fi
+for c in gcc ld make bc perl python3 rsync pkg-config xz tar gpgv flex bison zstd pahole openssl objcopy depmod modinfo dracut xbps-create xbps-rindex; do
+    command -v "$c" >/dev/null || { echo "Missing $c"; exit 1; }
+done
+pkg-config --exists libelf openssl
+if [[ ! -e work/linux-6.18.69.tar.xz || ! -e work/linux-6.18.69.tar.sign || ! -e work/stable.gpg ]]; then
+    scripts/source
+fi
+nice -n 15 ionice -c3 ether/scripts/verify-source
+[[ ! -L $src && ! -L $out ]]
+if [[ ! -e work/ether-source-ready ]]; then
+    [[ ! -e "$src" ]] || { echo 'Unverified extraction, inspect before retrying.'; exit 1; }
+    nice -n 15 ionice -c3 tar -C work -xJf work/linux-6.18.69.tar.xz
+    touch work/ether-source-ready
+fi
+if [[ $# == 0 ]]; then nice -n 15 ionice -c3 ether/scripts/check-tree; fi
+ether/scripts/configure
+mkdir -p "$out"
+expected=ether/configs/ether.config
+if [[ ! -e $out/.config ]]; then cp "$expected" "$out/.config"; fi
+cmp "$expected" "$out/.config"
+mk=(make -C "$src" O="$out" -j3)
+# Use the stock optimization only for units shown to regress in the frame audit.
+while read -r line; do
+    [[ -z $line || $line == '#'* ]] && continue
+    [[ $line =~ ^[a-zA-Z0-9_/-]+[.]c$ && -f $src/$line ]]
+    stem=${line##*/}
+    stem=${stem%.c}
+    mk+=("CFLAGS_REMOVE_${stem}.o=-Os" "CFLAGS_${stem}.o=-O2")
+done < ether/configs/performance-units
+nice -n 15 ionice -c3 "${mk[@]}" -s olddefconfig
+cmp "$expected" "$out/.config"
+[[ $(nice -n 15 ionice -c3 "${mk[@]}" -s kernelrelease) == "$v" ]]
+if [[ ${1:-} == --config-only ]]; then echo "$v"; exit 0; fi
+echo "Building $v with up to 3 jobs at $(date -u)"
+scripts/guard "${mk[@]}" bzImage modules
+cmp "$expected" "$out/.config"
+[[ -s $out/arch/x86/boot/bzImage && -s $out/modules.order && $(cat "$out/include/config/kernel.release") == "$v" ]]
+ether/scripts/check-image
+ether/scripts/check-flags
+echo "Built $v at $(date -u)"
