@@ -1,0 +1,116 @@
+#!/usr/bin/python3 -I
+"""Exercise the real XBPS inspector and signature checker on throwaway local inputs."""
+from pathlib import Path
+import os, runpy, subprocess as sp, sys, tempfile
+from compression import zstd
+if os.geteuid()==0 or not __debug__:sys.exit('Use the build account')
+os.umask(0o077)
+here=Path(__file__).resolve().parent
+root=here.parents[1]
+work=root/'work'
+work.mkdir(exist_ok=True)
+if work.is_symlink():sys.exit('Use project-local storage')
+checks=runpy.run_path(str(here/'check-package'))
+signatures=runpy.run_path(str(here/'check-modules'))
+
+def reject(fn,*args):
+    try: fn(*args)
+    except SystemExit as e:
+        if e.code:
+            return
+    raise AssertionError('Invalid test input was accepted')
+def write(path,data,mode=0o644):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_bytes(data)
+    path.chmod(mode)
+with tempfile.TemporaryDirectory(dir=work,prefix='ether-stage.') as t, tempfile.TemporaryDirectory(dir=work) as tmp:
+    stage=Path(t)
+    out=Path(tmp)
+    # Keep the real verifier's collision test intact, even on an installed Ether host.
+    v=checks['V']+'-fixture-'+out.name
+    bootdir='boot/hollow/'+v+'/'
+    changes=dict(V=v,BOOT=bootdir,MODS='usr/lib/modules/'+v+'/',
+                 IMAGES={bootdir+prefix+'-'+v for prefix in ('config','System.map','vmlinuz')})
+    checks.update(changes)
+    checks['verify'].__globals__.update(changes)
+    boot=stage/checks['BOOT']
+    mods=stage/checks['MODS']
+    for prefix in ['System.map','config','vmlinuz']:
+        write(boot/(prefix+'-'+v),b'not bootable\n',0o600 if prefix=='System.map' else 0o644)
+    for name in ('modules.dep','modules.dep.bin','modules.builtin','modules.alias'):
+        write(mods/name,b'fixture\n')
+    write(mods/'modules.order',b'kernel/test.ko\n')
+    module=mods/'kernel/test.ko.zst'
+    write(module,zstd.compress(b'test'))
+    for d in stage.rglob('*'):
+        if d.is_dir():d.chmod(0o755)
+    pkg=checks['PKG']
+    archive=out/(pkg+'.x86_64-musl.xbps')
+    files=out/'files.txt'
+    sp.run(['xbps-create','-q','-A','x86_64-musl','-n',pkg,'-s','Synthetic inspection fixture',
+            '-l','GPL-2.0-only',stage],cwd=out,check=True)
+    sp.run(['xbps-rindex','-a',archive.name],cwd=out,check=True)
+    rows=sp.check_output(['xbps-query','-i','--repository',out,'-Rf','hollow-ether'],cwd=out)
+    files.write_bytes(rows)
+    args=(archive,stage,files)
+    assert checks['verify'](*args)==9
+    isolated=out/'empty-root'
+    isolated.mkdir()
+    plan=sp.check_output(['xbps-install','-r',isolated,'-i','-n','-R',out,'hollow-ether'],cwd=out,env=dict(os.environ,XBPS_ARCH='x86_64-musl'),text=True).splitlines()
+    assert len(plan)==1 and plan[0].split()[:3]==[pkg,'install','x86_64-musl'],plan
+    print('PASS native XBPS payload, permissions, index and isolated dry run')
+    files.write_bytes(rows+rows)
+    reject(checks['verify'],*args)
+    files.write_bytes(rows)
+    module.chmod(0o666)
+    reject(checks['verify'],*args)
+    module.chmod(0o644)
+    raw=module.read_bytes()
+    module.write_bytes(raw+b'!')
+    reject(checks['verify'],*args)
+    module.write_bytes(raw)
+    (stage/'BAD_LINK').symlink_to('boot')
+    reject(checks['verify'],*args)
+    (stage/'BAD_LINK').unlink()
+    write(stage/'INSTALL',b'test')
+    reject(checks['verify'],*args)
+    print('PASS refusal of extra index entries, unsafe permissions, changed bytes, links and hooks')
+    if not (work/'ether-build/scripts/sign-file').is_file():
+        print('Skipped optional kernel signing and image tests until after compilation')
+        sys.exit(0)
+    unit=out/'dummy'
+    key=out/'test-only.key'
+    cert=out/'test-only.crt'
+    write(unit,b'module verification fixture')
+    sp.run(['openssl','req','-new','-x509','-newkey','rsa:2048','-nodes','-subj','/CN=Local disposable test/',
+            '-days','1','-keyout',key,'-out',cert],check=True,stderr=sp.DEVNULL)
+    sp.run([work/'ether-build/scripts/sign-file','sha512',key,cert,unit],check=True)
+    data,signature=signatures['unpack'](unit.read_bytes())
+    signatures['check_digest'](signature)
+    sig=out/'sig.der'
+    sig.write_bytes(signature)
+    unit.write_bytes(data)
+    assert signatures['verify'](unit,sig,cert)
+    unit.write_bytes(data+b'bad')
+    assert not signatures['verify'](unit,sig,cert)
+    reject(signatures['unpack'],b'unsigned')
+    unit.write_bytes(data)
+    sp.run([work/'ether-build/scripts/sign-file','sha256',key,cert,unit],check=True)
+    _,other=signatures['unpack'](unit.read_bytes())
+    reject(signatures['check_digest'],other)
+    print('PASS valid SHA-512 signature and rejection of changed data, unsigned payload and different digest')
+
+# Image checks run after the build, against in-memory copies only.
+image=work/'ether-build/arch/x86/boot/bzImage'
+if image.is_file():
+    sizes=runpy.run_path(str(here/'check-image'))
+    fmt,elf=sizes['decode'](image.read_bytes())
+    assert fmt=='zstd'
+    check=sizes['check_image']
+    check('ether',elf)
+    cert=(work/'ether-build/certs/signing_key.x509').read_bytes()
+    for marker in (b'IKCFG_ST',b'IKCFG_ED',cert,b'Linux version '+signatures['V'].encode()+b' '):
+        reject(check,'ether',elf.replace(marker,b'!'*len(marker)))
+    reject(check,'ether',elf+b'IKCFG_ST')
+    reject(check,'ether',elf.replace(b'IKCFG_ED',b'XIKCFG_ED'))
+    print('PASS image and refusal of wrong release, certificate or config framing')
