@@ -1,0 +1,7 @@
+title = "Give Ether a separate kernel release"
+purpose = "Resolve a new uname release and module lookup directory. Keep automatic SCM suffixes off."
+benefit = "Isolation only. No memory or performance effect is expected."
+risk = "Ether needs its own matching modules and initramfs. Refuse build or staging collisions."
+
+[set]
+LOCALVERSION = "\"-hollow-ether\""
