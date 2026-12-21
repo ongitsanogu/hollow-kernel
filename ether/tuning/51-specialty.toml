@@ -1,0 +1,8 @@
+title = "Exclude staging and industrial acquisition drivers"
+purpose = "COMEDI data acquisition boards and development-stage device drivers are not part of the measured desktop. The current Wi-Fi driver lives in the main Realtek tree. Keep the standard USB, HID, input and hardware monitoring frameworks."
+benefit = "Drops prototype and industrial driver modules. A staging menu switch itself contains no executable code."
+risk = "Staging-only adapters and COMEDI devices need the original kernel. Check every loaded module plus the disconnected controller explicitly."
+disable = [
+  "COMEDI",
+  "STAGING",
+]
