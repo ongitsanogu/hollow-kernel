@@ -1,0 +1,7 @@
+title = "Move local NVMe to loadable modules"
+purpose = "Boot storage is SATA. Keep the PCI NVMe driver and core available on demand. Retain support for external mass storage."
+benefit = "Moves an unused block driver and supporting core out of the permanent kernel image. Gains depend on whether the module is loaded at runtime."
+risk = "A future NVMe root would require an initramfs carrying nvme and nvme_core. Retain both in the recovery rehearsal."
+
+[set]
+BLK_DEV_NVME = "m"
