@@ -1,0 +1,8 @@
+title = "Limit the global debug and data symbol catalogues"
+purpose = "Keep function symbols and stack traces. Remove automatic registration of every dynamic pr_debug site. Keep the dynamic debug core for explicitly opted-in modules. The reference kernel has no livepatch enabled."
+benefit = "Reduces resident symbol names, format strings, debug tables and associated code. Keep BTF for BPF-based tooling."
+risk = "No dynamic firmware filename and checksum logging, fewer runtime debug messages and no general data-symbol lookup in kallsyms. Keep the private System.map and unstripped vmlinux for offline analysis."
+disable = [
+  "DYNAMIC_DEBUG",
+  "KALLSYMS_ALL",
+]
