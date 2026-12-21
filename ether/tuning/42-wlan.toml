@@ -1,0 +1,8 @@
+title = "Omit unrelated high-end PCI wireless devices"
+purpose = "The 2357:0109 USB adapter uses rtl8xxxu. Preserve Realtek, mac80211, cfg80211, regulatory signature checks, Intel and the common USB adapter families. Remove PCI-oriented ath11k and ath12k hardware families."
+benefit = "Only module size is expected to change while these adapters are absent."
+risk = "An upgrade to these Qualcomm radios needs another build. Retain alternative USB networking for recovery."
+disable = [
+  "ATH11K",
+  "ATH12K",
+]
