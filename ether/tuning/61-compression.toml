@@ -1,0 +1,13 @@
+title = "Use the in-tree Zstandard formats"
+purpose = "Switch the boot image to Zstandard. Enable Kbuild compression of all installed modules and use Zstandard like the stock Void files. Kmod supports zstd and the rescue kernel can use those tools."
+benefit = "Smaller files and potentially less boot I/O. The CPU still executes the decompressed code. This does not reduce the RAM size of an already loaded module."
+risk = "Boot tools must understand zstd. Check depmod, modinfo, embedded config extraction and the initramfs contents with the exact staged tree."
+disable = [
+  "KERNEL_GZIP",
+  "MODULE_COMPRESS_GZIP",
+]
+enable = [
+  "KERNEL_ZSTD",
+  "MODULE_COMPRESS_ZSTD",
+  "MODULE_COMPRESS_ALL",
+]
