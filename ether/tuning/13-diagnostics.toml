@@ -1,0 +1,12 @@
+title = "Reduce developer-only hot-path checks"
+purpose = "Skip extra developer assertions on per-CPU accesses, address translation, notifier and scatter-gather bookkeeping. Replace full list debugging with the existing hardened list checks. Retain the ORC unwinder, printk, debugfs, BPF, BTF, ftrace, perf, SLUB debugging support and warnings."
+benefit = "Some resident text and checks on frequently executed paths go away. Validate latency and error reporting on hardware."
+risk = "Less detailed driver bug diagnostics. Reproduce suspect preemption, mapping, list, notifier or DMA faults with Genesis. Reject any change to LIST_HARDENED."
+disable = [
+  "DEBUG_PREEMPT",
+  "DEBUG_VIRTUAL",
+  "DEBUG_SG",
+  "DEBUG_NOTIFIERS",
+  "DEBUG_LIST",
+  "X86_CPA_STATISTICS",
+]
