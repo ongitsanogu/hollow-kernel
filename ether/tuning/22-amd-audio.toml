@@ -1,0 +1,20 @@
+title = "Drop AMD audio coprocessors"
+purpose = "The onboard audio controller and display engine are Intel. Keep AVS, SOF Intel, HDA generic and HDMI Intel. The DualSense uses USB audio independently."
+benefit = "Fewer modules and AMD machine-driver dependencies on disk."
+risk = "No AMD ACP support. Leave the HDMI codec group intact because individual choices require EXPERT."
+disable = [
+  "SND_SOC_SOF_AMD_TOPLEVEL",
+  "SND_SOC_AMD_ACP",
+  "SND_SOC_AMD_ACP3x",
+  "SND_SOC_AMD_RENOIR",
+  "SND_SOC_AMD_ACP5x",
+  "SND_SOC_AMD_ACP6x",
+  "SND_SOC_AMD_RPL_ACP6x",
+  "SND_SOC_AMD_ACP63_TOPLEVEL",
+  "SND_SOC_AMD_PS",
+  "SND_SOC_AMD_SOUNDWIRE",
+  "SND_SOC_AMD_LEGACY_MACH",
+  "SND_SOC_AMD_SOF_MACH",
+  "SND_SOC_AMD_ACP_COMMON",
+  "SOUNDWIRE_AMD",
+]
