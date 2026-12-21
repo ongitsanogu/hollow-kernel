@@ -1,0 +1,8 @@
+title = "Omit obsolete expansion buses"
+purpose = "This PC exposes USB, PCIe and SATA, with no PC Card or IEEE 1394 controller. No changes to USB HIDs, xHCI, Thunderbolt, USB serial or Bluetooth."
+benefit = "Avoid unused bus and device modules and their dependency lists."
+risk = "PCMCIA, CardBus and FireWire peripherals require a different build."
+disable = [
+  "PCCARD",
+  "FIREWIRE",
+]
