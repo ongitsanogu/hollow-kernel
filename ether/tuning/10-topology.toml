@@ -1,0 +1,8 @@
+title = "Bound the CPU and NUMA tables"
+purpose = "Four logical CPUs are present and possible on one NUMA node. Allow eight logical CPUs and two nodes. Keep SMP, CPU hotplug, ACPI NUMA, mempolicy syscalls and CPU frequency management."
+benefit = "Smaller fixed masks, static tables and some objects sized by compile-time limits. Linux already allocates many structures at runtime for possible CPUs."
+risk = "The image cannot use more than eight CPUs or two NUMA nodes. Rebuild before moving to a larger host."
+
+[set]
+NR_CPUS = "8"
+NODES_SHIFT = "1"
