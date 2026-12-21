@@ -1,0 +1,7 @@
+title = "Sign the staged in-tree modules"
+purpose = "Address the previous unsigned module notice by letting Kbuild sign after stripping and before compression, using its new per-build private key. Keep stock SHA-512 and module enforcement policy."
+benefit = "Integrity and diagnostics only. Signatures add modest disk overhead, with no RAM saving assumed."
+risk = "A new key changes artifact digests. Keep signing material private. Do not force signature enforcement or alter EFI trust. Check every signature offline and verify taint after a future boot."
+enable = [
+  "MODULE_SIG_ALL",
+]
