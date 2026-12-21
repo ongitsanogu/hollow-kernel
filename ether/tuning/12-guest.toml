@@ -1,0 +1,8 @@
+title = "Exclude Xen and Hyper-V guest environments"
+purpose = "The machine boots bare metal. Remove Xen-only virtual TPM, Xen guest and Dom0 buses, Xen frontend and backend drivers, Hyper-V guest VMBus and their dependent devices. Keep KVM Intel hosts, KVM guest support, virtio and containers."
+benefit = "Removes always-linked hypervisor support plus unused module files. No claim about startup latency."
+risk = "Do not boot this image on Xen or as a Hyper-V guest. KVM-host Hyper-V enlightenments for guests remain separate."
+disable = [
+  "XEN",
+  "HYPERV",
+]
