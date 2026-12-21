@@ -1,0 +1,15 @@
+title = "Keep cameras and video interfaces while filtering broadcast devices"
+purpose = "Select the upstream media filter for cameras. Retain V4L2, media controller, USB UVC, GSPCA webcams, HDMI CEC and GPU media support. Omit analogue and digital TV, SDR, radio, test and embedded media platforms."
+benefit = "Drops unused tuners and receiver modules from disk. GPU Screen Recorder uses DRM and VA-API independently."
+risk = "Some TV, tuner, radio and non-UVC capture devices require the unfiltered config. Verify USB camera modules remain."
+disable = [
+  "MEDIA_ANALOG_TV_SUPPORT",
+  "MEDIA_DIGITAL_TV_SUPPORT",
+  "MEDIA_RADIO_SUPPORT",
+  "MEDIA_SDR_SUPPORT",
+  "MEDIA_PLATFORM_SUPPORT",
+  "MEDIA_TEST_SUPPORT",
+]
+enable = [
+  "MEDIA_SUPPORT_FILTER",
+]
