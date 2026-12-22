@@ -1,5 +1,7 @@
 # Configuration review
 
+> This page covers v0.1 Genesis. See the [v0.2 Ether guide](ether/reports/PROPOSAL.md) for the new release.
+
 The stock file matches both /proc/config.gz and the config embedded in /boot/vmlinuz-6.18.69_1. The original SHA-256 is `9de544e625949ff46cf96153fedfdab30f366da5955ff27baaccf9fe189f5168`. Kbuild resolved [hollow.config](configs/hollow.config) with olddefconfig and reported 6.18.69-hollow. The resolved file hashes to `b2d7ac221046b425780aa24b41699ee918f4cafd1b1970160207b8bba76a319d`.
 
 ## Complete symbol delta

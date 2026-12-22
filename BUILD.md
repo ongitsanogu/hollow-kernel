@@ -1,5 +1,7 @@
 # Building hollow
 
+> This page covers v0.1 Genesis. See the [v0.2 Ether guide](ether/BUILD.md) for the new release.
+
 Use a normal account, a Linux filesystem and the dedicated directory `~/Projects/hollow-kernel`. Do not run the build or packaging scripts as root. They never call make install. The source, temporary compiler files, out-of-tree output and staging trees live under work/. Keep those files private. No boot files are used as build destinations.
 
 ## Verified inputs

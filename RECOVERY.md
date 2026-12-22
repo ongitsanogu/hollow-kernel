@@ -1,5 +1,7 @@
 # Boot and recovery plan
 
+> This page covers v0.1 Genesis. See the [v0.2 Ether guide](ether/BUILD.md#deployment-boundary) for the new release.
+
 Genesis uses the kernel release `6.18.69-hollow`. Its package places the image under `/boot/hollow/6.18.69-hollow/` and the modules under `/usr/lib/modules/6.18.69-hollow/`. The reference installation used a separate host-generated initramfs and a manually selected GRUB entry.
 
 ## Before testing

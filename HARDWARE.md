@@ -1,5 +1,7 @@
 # Reference hardware
 
+> This page covers v0.1 Genesis. See the [v0.2 Ether guide](ether/reports/HARDWARE.md) for the new release.
+
 Genesis was built for a compact Intel Skylake desktop running Void Linux x86_64-musl with runit, X11 and bspwm. Driver support in the configuration extends beyond the devices present during the first boot.
 
 | Component | Reference device | Linux support |

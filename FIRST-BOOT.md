@@ -1,5 +1,7 @@
 # Genesis on the reference desktop
 
+> This page covers v0.1 Genesis. See the [v0.2 Ether guide](ether/reports/HARDWARE.md) for the new release.
+
 The first manual boot of `6.18.69-hollow` reached bspwm on 20 December 2026. The running configuration matched the reviewed candidate. The original Void kernel was still the default GRUB selection.
 
 | Area | Observation |

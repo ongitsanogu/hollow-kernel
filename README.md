@@ -3,63 +3,59 @@
 </p>
 
 <p align="center">
-  <strong>v0.1 Genesis</strong> &nbsp;·&nbsp; Linux 6.18.69 &nbsp;·&nbsp; Void Linux x86_64-musl
+  <strong>v0.2 Ether</strong> &nbsp;·&nbsp; Linux 6.18.69 &nbsp;·&nbsp; Void Linux x86_64-musl
 </p>
 
 <p align="center">
-  <a href="BUILD.md">Build</a> &nbsp; / &nbsp;
-  <a href="CONFIGURATION.md">Configuration</a> &nbsp; / &nbsp;
-  <a href="FIRST-BOOT.md">First boot</a> &nbsp; / &nbsp;
-  <a href="BENCHMARKS.md">Benchmarks</a> &nbsp; / &nbsp;
+  <a href="ether/BUILD.md">Build</a> &nbsp; / &nbsp;
+  <a href="ether/reports/PROPOSAL.md">Configuration</a> &nbsp; / &nbsp;
+  <a href="ether/reports/HARDWARE.md">First boot</a> &nbsp; / &nbsp;
+  <a href="ether/TESTING.md">Benchmarks</a> &nbsp; / &nbsp;
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-**hollow** is a desktop kernel build for Void Linux on Intel Skylake. Genesis explores a single question on a four-core PC with 8 GiB of RAM. Can full kernel preemption keep the desktop responsive when all four cores are busy?
+**hollow** is a Linux kernel configuration and build kit for a four-core Intel Skylake desktop with 8 GiB of RAM. Ether booted on a Core i5-6600T with HD Graphics 530, SATA storage, Void musl, runit and bspwm. The stock Void kernel remained the default.
 
-The first build booted into bspwm on an Intel Core i5-6600T with HD Graphics 530. The original Void kernel remained the default boot option. [Early measurements](BENCHMARKS.md) come from different workloads, so the performance question remains open.
+Ether keeps full dynamic preemption and the 1000 Hz timer from [Genesis](https://github.com/ongitsanogu/hollow-kernel/tree/v0.1-genesis). It trims driver families outside the target hardware, bounds CPU and NUMA tables, and signs loadable modules. GCC uses `-Os` except for Maple Tree, where the [stack measurements](ether/reports/frames.tsv) favored `-O2`.
 
-## What changed
+## What changed on the desktop
 
-The build starts with the [Void configuration](configs/void-6.18.69_1.config) and a verified upstream Linux tarball. Of 10,060 configuration symbols, three differ in the [Genesis configuration](configs/hollow.config).
+| Measurement | Genesis | Ether |
+| --- | ---: | ---: |
+| Boot image | 14.19 MiB | 9.93 MiB |
+| Loadable module files | 5,585 | 4,521 |
+| Module files with the same compression | 154.60 MiB | 98.69 MiB |
+| Reported size of the same 174 loaded modules | 25.60 MiB | 20.91 MiB |
+| Total usable RAM | 7,825.05 MiB | 7,831.44 MiB |
 
-| Kernel setting | Void | hollow |
-| --- | --- | --- |
-| Release suffix | `_1` | `-hollow` |
-| Voluntary preemption by default | On | Off |
-| Full preemption by default | Off | On |
+The boot image shrank by **30%**. The loaded module total fell by **18.3%**. Most of the larger on-disk reduction came from [changing compression](ether/reports/MODULES.md). The physical RAM readings come from two boots and cannot establish a clean-login saving. [Emulated boot time](ether/reports/BOOT-TIMING.md) increased in both comparison series.
 
-Dynamic preemption stays enabled. Both configurations keep the 1000 Hz timer, tickless idle, Intel P-state, the same driver selection and the same security settings. The [configuration check](scripts/check-config) rejects unexpected changes.
+The [first physical diagnostic](ether/reports/HARDWARE.md) recorded 22 passes and one skip. It covered storage, graphics capabilities, networking, the VPN and desktop services. The USB controller was disconnected.
 
-## Try the checks
+## Inspect the release
 
-From a checkout, compare the two configurations with Python 3. This step runs offline without root privileges.
-
-```sh
-python3 scripts/check-config
-```
-
-On Void Linux with XBPS and the [build prerequisites](BUILD.md), run the offline tests to exercise the configuration and package checks against disposable files.
+Python 3.11+ can check the configuration offline without root access.
 
 ```sh
-./scripts/test
+python3 -I ether/scripts/check-config
 ```
 
-## Build Genesis
+The [25 tuning groups](ether/tuning) are separate commits. The [change ledger](ether/reports/delta.tsv) records 1,332 effective differences and 155 visibility changes. The [full inventory](ether/reports/inventory.tsv) includes unchanged settings.
 
-The [build guide](BUILD.md) covers the toolchain, source signature, resource limits and XBPS packaging. The scripts expect a fresh checkout at `~/Projects/hollow-kernel` on Void x86_64-musl. Allow at least 60 GiB of free disk space. The desktop profile uses three jobs at reduced priority.
+## Build Ether
+
+Read the [hardware requirements](ether/reports/HARDWARE.md) and [build guide](ether/BUILD.md) first. Use a fresh checkout on Void Linux x86_64-musl, as a regular user.
 
 ```sh
-cd ~/Projects/hollow-kernel
-./scripts/build --config-only
-./scripts/build
-./scripts/package
+./ether/scripts/build --config-only
+./ether/scripts/build
+./ether/scripts/test-package
+./ether/scripts/package
 ```
 
-The result is a local XBPS repository under `dist/`. The build refuses to reuse an installed `6.18.69-hollow` release. It leaves the bootloader and installed kernels alone.
+The scripts verify upstream Linux, build `6.18.69-hollow-ether` and stage a local XBPS repository. The release contains the recipe, [frozen configuration](ether/configs/ether.config) and measurement tables. Generated keys, packages, machine-specific installers and live boot files stay out of Git.
 
 > [!IMPORTANT]
-> Genesis is a boot-tested candidate for the [reference hardware](HARDWARE.md). Review the [verification report](VERIFICATION.md), [known limitations](FIRST-BOOT.md) and [recovery plan](RECOVERY.md) before considering a test boot. Installation and boot entries depend on the target machine.
+> Ether is hardware-specific. Review the omitted drivers and check for later security fixes before use. Keep a working kernel and recovery media available. The package contains no initramfs or boot hooks. Bootloader setup and installation require a separate review on the target machine.
 
-## Source and scope
-
-This repository contains the kernel configurations, build scripts and test reports. [The source verifier](scripts/source) downloads Linux from kernel.org and checks both the pinned SHA-256 and the upstream release signature. The Linux source tree, generated binaries, private signing material and machine-specific installer stay outside Git.
+For v0.1, see the [Genesis guide](BUILD.md) and [original boot report](FIRST-BOOT.md). The top-level `scripts/` directory contains Genesis tooling and the shared source verifier and resource guard.

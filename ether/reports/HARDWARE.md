@@ -21,6 +21,8 @@ The attended diagnostic recorded **22 passes and one skip**. The kernel was unta
 
 Wi-Fi connected. The live firewall policies and exceptions, recent WireGuard handshake, IPv4 and IPv6 tunnel routes, DNS and VPN exit checks passed. The test kept the tunnel up. Ethernet was bound without carrier. The USB controller was absent, so the microphone check was skipped. Recording quality, replay, playback, controller reconnects, cabled Ethernet, suspend and resume still need testing. See the [physical comparison protocol](../TESTING.md).
 
+The test guest and the desktop lacked the wireless regulatory database at inspection. The USB adapter firmware was present. Check channel availability and reconnect behavior on the target.
+
 The CPU still reported missing microcode for Gather Data Sampling during the test. The configuration keeps mitigation support. Check microcode and security updates for the actual target before adoption.
 
 ## Memory

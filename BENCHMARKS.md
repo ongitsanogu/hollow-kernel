@@ -1,5 +1,7 @@
 # Stock baseline and comparison
 
+> This page covers v0.1 Genesis. See the [v0.2 Ether guide](ether/TESTING.md) for the new release.
+
 The first read-only snapshot preceded build dependency installation. Linux 6.18.69_1 had 7.6 GiB usable memory, approximately 4.2 GiB available, no swap, 211 GiB free on the root filesystem, four CPUs online and load averages 2.53, 2.92 and 2.89. CPU package temperature was 46 °C at a subsequent audit reading. The SSD scheduler was mq-deadline. Intel P-state was active, powersave selected and turbo allowed. This was a running desktop.
 
 The [timed sample](reports/baseline.json) was taken before kernel compilation during toolchain and source preparation. It includes background activity. No workload was suspended to get a lower number.

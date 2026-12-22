@@ -1,5 +1,7 @@
 # Genesis build verification
 
+> This page covers v0.1 Genesis. See the [v0.2 Ether guide](ether/reports/HARDWARE.md) for the new release.
+
 **20 December 2026 · build and local packaging passed · first boot passed on the reference PC**
 
 Linux 6.18.69-hollow was built without privileges. Initial compilation used three jobs at nice 15 and idle I/O. The resumed build used four jobs at nice 0 and best-effort I/O priority 0. The final make finished at 20:12:03 CET. The packaging pipeline exited with code 0. The original Void kernel was still running after verification.
